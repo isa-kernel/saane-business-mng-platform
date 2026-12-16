@@ -15,6 +15,13 @@
       "when": 1797415601175,
       "tag": "0001_empty_pet_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797420814032,
+      "tag": "0002_amused_winter_soldier",
+      "breakpoints": true
     }
   ]
 }

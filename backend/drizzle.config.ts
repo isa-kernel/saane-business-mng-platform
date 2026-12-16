@@ -1,6 +1,7 @@
 
 /// <reference types="node" />
 
+
 import "dotenv/config";
 import { defineConfig } from "drizzle-kit";
 
@@ -9,7 +10,7 @@ export default defineConfig({
   out: "./drizzle",
   dialect: "postgresql",
   dbCredentials: {
-    url: process.env.MIGRATION_DATABASE_URL!,
+    url: process.env.DATABASE_URL!,
   },
   strict: true,
   verbose: true,
