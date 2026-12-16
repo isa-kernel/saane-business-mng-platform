@@ -1,0 +1,355 @@
+import { and, eq, inArray } from "drizzle-orm";
+
+import { db } from "../../db/client";
+import {
+  auditLogs,
+  branches,
+  membershipRoles,
+  modules,
+  organizationMemberships,
+  organizationModules,
+  organizations,
+  permissions,
+  rolePermissions,
+  roles,
+} from "../../db/schema";
+import type { CreateOrganizationInput } from "./organization.schemas";
+
+export class OrganizationServiceError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number,
+    public readonly code: string
+  ) {
+    super(message);
+    this.name = "OrganizationServiceError";
+  }
+}
+
+export interface OrganizationRequestContext {
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
+const INITIAL_PERMISSIONS = [
+  { key: "organizations.read", name: "View organization", description: "View organization details and settings." },
+  { key: "organizations.update", name: "Update organization", description: "Update organization details and settings." },
+  { key: "branches.read", name: "View branches", description: "View organization branches." },
+  { key: "branches.manage", name: "Manage branches", description: "Create and manage organization branches." },
+  { key: "members.read", name: "View members", description: "View organization members." },
+  { key: "members.manage", name: "Manage members", description: "Invite and manage organization members." },
+  { key: "roles.read", name: "View roles", description: "View organization roles and permissions." },
+  { key: "roles.manage", name: "Manage roles", description: "Create and manage organization roles." },
+  { key: "modules.read", name: "View modules", description: "View enabled organization modules." },
+  { key: "modules.manage", name: "Manage modules", description: "Activate and deactivate organization modules." },
+  { key: "audit.read", name: "View audit log", description: "View organization audit history." },
+] as const;
+
+function slugify(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 90)
+    .replace(/-+$/g, "") || "organization";
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505"
+  );
+}
+
+export async function createOrganization(
+  userId: string,
+  input: CreateOrganizationInput,
+  context: OrganizationRequestContext
+) {
+  try {
+    return await db.transaction(async (tx) => {
+      const availableModules = await tx
+        .select()
+        .from(modules)
+        .where(eq(modules.isAvailable, true));
+
+      const availableKeys = new Set(availableModules.map((module) => module.key));
+      const invalidModules = input.modules.filter((key) => !availableKeys.has(key));
+
+      if (invalidModules.length > 0) {
+        throw new OrganizationServiceError(
+          `These modules are currently unavailable: ${invalidModules.join(", ")}.`,
+          400,
+          "MODULE_UNAVAILABLE"
+        );
+      }
+
+      const now = new Date();
+      const slugBase = slugify(input.slug?.trim() || input.name);
+      let slug = slugBase;
+      let slugSuffix = 2;
+
+      while (true) {
+        const [existingSlug] = await tx
+          .select({ id: organizations.id })
+          .from(organizations)
+          .where(eq(organizations.slug, slug))
+          .limit(1);
+
+        if (!existingSlug) break;
+
+        const suffixText = `-${slugSuffix}`;
+        slug = `${slugBase.slice(0, 100 - suffixText.length)}${suffixText}`;
+        slugSuffix += 1;
+      }
+
+      const [organization] = await tx
+        .insert(organizations)
+        .values({
+          name: input.name,
+          legalName: input.legalName || null,
+          slug,
+          email: input.email || null,
+          phone: input.phone || null,
+          website: input.website || null,
+          countryCode: input.countryCode.toUpperCase(),
+          defaultCurrency: input.defaultCurrency.toUpperCase(),
+          timezone: input.timezone || "UTC",
+          status: "active",
+        })
+        .returning();
+
+      const [headquarters] = await tx
+        .insert(branches)
+        .values({
+          organizationId: organization.id,
+          code: input.headquarters.code.toUpperCase(),
+          name: input.headquarters.name,
+          email: input.headquarters.email || input.email || null,
+          phone: input.headquarters.phone || input.phone || null,
+          address: input.headquarters.address || null,
+          isHeadquarters: true,
+          status: "active",
+        })
+        .returning();
+
+      const [membership] = await tx
+        .insert(organizationMemberships)
+        .values({
+          organizationId: organization.id,
+          userId,
+          status: "active",
+          accessScope: "organization",
+          joinedAt: now,
+        })
+        .returning();
+
+      const [administratorRole] = await tx
+        .insert(roles)
+        .values({
+          organizationId: organization.id,
+          name: "Organization Administrator",
+          description: "Full administrative access to this organization.",
+          isSystem: true,
+          isActive: true,
+        })
+        .returning();
+
+      await tx
+        .insert(permissions)
+        .values(INITIAL_PERMISSIONS.map((permission) => ({
+          moduleId: null,
+          ...permission,
+        })))
+        .onConflictDoNothing({ target: permissions.key });
+
+      const permissionRows = await tx
+        .select({ id: permissions.id })
+        .from(permissions)
+        .where(inArray(permissions.key, INITIAL_PERMISSIONS.map((permission) => permission.key)));
+
+      if (permissionRows.length !== INITIAL_PERMISSIONS.length) {
+        throw new Error("The initial organization permission catalogue could not be loaded.");
+      }
+
+      await tx.insert(rolePermissions).values(
+        permissionRows.map((permission) => ({
+          organizationId: organization.id,
+          roleId: administratorRole.id,
+          permissionId: permission.id,
+        }))
+      );
+
+      const allModules = await tx.select().from(modules);
+      const selectedModules = new Set<string>(input.modules);
+
+      if (allModules.length > 0) {
+        await tx.insert(organizationModules).values(
+          allModules.map((module) => {
+            const enabled = module.isAvailable && selectedModules.has(module.key);
+            return {
+              organizationId: organization.id,
+              moduleId: module.id,
+              status: enabled ? "enabled" as const : "disabled" as const,
+              activatedAt: enabled ? now : null,
+              activatedBy: enabled ? userId : null,
+              deactivatedAt: null,
+              deactivatedBy: null,
+            };
+          })
+        );
+      }
+
+      await tx.insert(membershipRoles).values({
+        organizationId: organization.id,
+        membershipId: membership.id,
+        roleId: administratorRole.id,
+        branchId: null,
+        assignedBy: userId,
+      });
+
+      await tx.insert(auditLogs).values({
+        organizationId: organization.id,
+        userId,
+        action: "organization.created",
+        entityType: "organization",
+        entityId: organization.id,
+        newValues: {
+          name: organization.name,
+          slug: organization.slug,
+          headquartersBranchId: headquarters.id,
+          enabledModules: input.modules,
+        },
+        metadata: { source: "organization_onboarding" },
+        outcome: "success",
+        ipAddress: context.ipAddress,
+        userAgent: context.userAgent,
+      });
+
+      return {
+        organization,
+        headquarters,
+        membership,
+        role: administratorRole,
+        enabledModules: input.modules,
+      };
+    });
+  } catch (error) {
+    if (error instanceof OrganizationServiceError) throw error;
+
+    if (isUniqueViolation(error)) {
+      throw new OrganizationServiceError(
+        "An organization with one of these details already exists. Please review the organization name, slug and headquarters code.",
+        409,
+        "ORGANIZATION_CONFLICT"
+      );
+    }
+
+    throw error;
+  }
+}
+
+export async function listUserOrganizations(userId: string) {
+  return db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      slug: organizations.slug,
+      countryCode: organizations.countryCode,
+      defaultCurrency: organizations.defaultCurrency,
+      organizationStatus: organizations.status,
+      membershipId: organizationMemberships.id,
+      membershipStatus: organizationMemberships.status,
+      accessScope: organizationMemberships.accessScope,
+    })
+    .from(organizationMemberships)
+    .innerJoin(organizations, eq(organizationMemberships.organizationId, organizations.id))
+    .where(
+      and(
+        eq(organizationMemberships.userId, userId),
+        eq(organizationMemberships.status, "active"),
+        eq(organizations.status, "active")
+      )
+    );
+}
+
+export async function getUserOrganization(
+  userId: string,
+  organizationId: string
+) {
+  const [result] = await db
+    .select({
+      id: organizations.id,
+      name: organizations.name,
+      slug: organizations.slug,
+      countryCode: organizations.countryCode,
+      defaultCurrency: organizations.defaultCurrency,
+      timezone: organizations.timezone,
+      membershipId: organizationMemberships.id,
+      accessScope: organizationMemberships.accessScope,
+    })
+    .from(organizationMemberships)
+    .innerJoin(organizations, eq(organizationMemberships.organizationId, organizations.id))
+    .where(
+      and(
+        eq(organizationMemberships.userId, userId),
+        eq(organizationMemberships.organizationId, organizationId),
+        eq(organizationMemberships.status, "active"),
+        eq(organizations.status, "active")
+      )
+    )
+    .limit(1);
+
+  if (!result) {
+    throw new OrganizationServiceError(
+      "You do not have active access to this organization.",
+      403,
+      "ORGANIZATION_ACCESS_DENIED"
+    );
+  }
+
+  return result;
+}
+
+export async function getCurrentOrganizationContext(
+  userId: string,
+  organizationId: string
+) {
+  const organization = await getUserOrganization(userId, organizationId);
+  const [headquarters] = await db
+    .select({ id: branches.id, code: branches.code, name: branches.name })
+    .from(branches)
+    .where(
+      and(
+        eq(branches.organizationId, organizationId),
+        eq(branches.isHeadquarters, true),
+        eq(branches.status, "active")
+      )
+    )
+    .limit(1);
+
+  const enabledModules = await db
+    .select({ key: modules.key, name: modules.name })
+    .from(organizationModules)
+    .innerJoin(modules, eq(organizationModules.moduleId, modules.id))
+    .where(
+      and(
+        eq(organizationModules.organizationId, organizationId),
+        eq(organizationModules.status, "enabled"),
+        eq(modules.isAvailable, true)
+      )
+    );
+
+  return { ...organization, headquarters: headquarters ?? null, enabledModules };
+}
+
+export async function validateOrganizationMembership(
+  userId: string,
+  organizationId: string
+) {
+  return getUserOrganization(userId, organizationId);
+}

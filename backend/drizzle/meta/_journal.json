@@ -22,6 +22,20 @@
       "when": 1797420814032,
       "tag": "0002_amused_winter_soldier",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797452515614,
+      "tag": "0003_fantastic_rockslide",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797459593480,
+      "tag": "0004_cultured_lady_deathstrike",
+      "breakpoints": true
     }
   ]
 }
