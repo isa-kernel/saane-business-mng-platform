@@ -1,0 +1,3 @@
+CREATE UNIQUE INDEX "branches_single_headquarters_per_org" ON "branches" USING btree ("organization_id") WHERE "branches"."is_headquarters" = true;--> statement-breakpoint
+CREATE UNIQUE INDEX "organization_one_current_subscription" ON "organization_subscriptions" USING btree ("organization_id") WHERE "organization_subscriptions"."status" in ('trialing', 'active', 'past_due');--> statement-breakpoint
+ALTER TABLE "audit_logs" ADD CONSTRAINT "audit_logs_branch_requires_organization" CHECK ("audit_logs"."branch_id" is null or "audit_logs"."organization_id" is not null);
