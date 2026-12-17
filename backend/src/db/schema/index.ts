@@ -8,3 +8,5 @@ export * from "./audit";
 export * from "./sessions";
 export * from "./invitations";
 export * from "./auth-action-tokens";
+export * from "./inventory";
+export * from "./inventory-stocktakes";

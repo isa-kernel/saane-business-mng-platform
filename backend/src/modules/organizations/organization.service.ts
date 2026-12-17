@@ -43,6 +43,12 @@ const INITIAL_PERMISSIONS = [
   { key: "modules.read", name: "View modules", description: "View enabled organization modules." },
   { key: "modules.manage", name: "Manage modules", description: "Activate and deactivate organization modules." },
   { key: "audit.read", name: "View audit log", description: "View organization audit history." },
+  { key: "inventory.products.read", name: "View inventory products", description: "View products and inventory catalogue." },
+  { key: "inventory.products.manage", name: "Manage inventory products", description: "Create and update inventory products." },
+  { key: "inventory.categories.manage", name: "Manage inventory categories", description: "Create and update inventory categories." },
+  { key: "inventory.units.manage", name: "Manage inventory units", description: "Create and update units of measure." },
+  { key: "inventory.stock.read", name: "View branch stock", description: "View stock balances and stock movement history." },
+  { key: "inventory.stock.adjust", name: "Adjust branch stock", description: "Record authorized stock increases and decreases." },
 ] as const;
 
 function slugify(value: string): string {
@@ -159,10 +165,12 @@ export async function createOrganization(
         })
         .returning();
 
+      const inventoryModule = availableModules.find((module) => module.key === "inventory");
+
       await tx
         .insert(permissions)
         .values(INITIAL_PERMISSIONS.map((permission) => ({
-          moduleId: null,
+          moduleId: permission.key.startsWith("inventory.") ? inventoryModule?.id ?? null : null,
           ...permission,
         })))
         .onConflictDoNothing({ target: permissions.key });
