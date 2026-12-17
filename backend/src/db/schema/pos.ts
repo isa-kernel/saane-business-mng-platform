@@ -1,0 +1,175 @@
+import { sql } from "drizzle-orm";
+import {
+  pgTable, uuid, varchar, text, numeric, timestamp, index, uniqueIndex,
+  foreignKey, check, boolean,
+} from "drizzle-orm/pg-core";
+import { branches } from "./organizations";
+import { users } from "./users";
+import { inventoryProducts } from "./inventory";
+
+export const posRegisterSessions = pgTable("pos_register_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  branchId: uuid("branch_id").notNull(),
+  cashierId: uuid("cashier_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  status: varchar("status", { length: 20 }).default("open").notNull(),
+  openingFloat: numeric("opening_float", { precision: 14, scale: 2 }).default("0").notNull(),
+  expectedCash: numeric("expected_cash", { precision: 14, scale: 2 }),
+  countedCash: numeric("counted_cash", { precision: 14, scale: 2 }),
+  cashDifference: numeric("cash_difference", { precision: 14, scale: 2 }),
+  openingNote: varchar("opening_note", { length: 500 }),
+  closingNote: varchar("closing_note", { length: 500 }),
+  openedAt: timestamp("opened_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  closedAt: timestamp("closed_at", { withTimezone: true, mode: "date" }),
+  closedBy: uuid("closed_by").references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "pos_register_sessions_branch_fk" }).onDelete("restrict"),
+  uniqueIndex("pos_register_sessions_org_id_unique").on(t.organizationId, t.id),
+  uniqueIndex("pos_register_sessions_one_open_per_cashier_branch").on(t.organizationId, t.branchId, t.cashierId).where(sql`${t.status} = 'open'`),
+  check("pos_register_sessions_status_check", sql`${t.status} in ('open','closed')`),
+  check("pos_register_sessions_opening_float_nonnegative", sql`${t.openingFloat} >= 0`),
+  index("pos_register_sessions_org_branch_opened_idx").on(t.organizationId, t.branchId, t.openedAt),
+]);
+
+export const posSales = pgTable("pos_sales", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  branchId: uuid("branch_id").notNull(),
+  registerSessionId: uuid("register_session_id").notNull(),
+  saleNumber: varchar("sale_number", { length: 50 }).notNull(),
+  cashierId: uuid("cashier_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  status: varchar("status", { length: 30 }).default("completed").notNull(),
+  currency: varchar("currency", { length: 3 }).notNull(),
+  customerName: varchar("customer_name", { length: 180 }),
+  customerPhone: varchar("customer_phone", { length: 40 }),
+  customerEmail: varchar("customer_email", { length: 255 }),
+  subtotal: numeric("subtotal", { precision: 14, scale: 2 }).notNull(),
+  discountTotal: numeric("discount_total", { precision: 14, scale: 2 }).default("0").notNull(),
+  taxTotal: numeric("tax_total", { precision: 14, scale: 2 }).default("0").notNull(),
+  total: numeric("total", { precision: 14, scale: 2 }).notNull(),
+  returnedTotal: numeric("returned_total", { precision: 14, scale: 2 }).default("0").notNull(),
+  changeDue: numeric("change_due", { precision: 14, scale: 2 }).default("0").notNull(),
+  notes: varchar("notes", { length: 1000 }),
+  completedAt: timestamp("completed_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+  voidedAt: timestamp("voided_at", { withTimezone: true, mode: "date" }),
+  voidedBy: uuid("voided_by").references(() => users.id, { onDelete: "restrict" }),
+  voidReason: varchar("void_reason", { length: 500 }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "pos_sales_branch_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.registerSessionId], foreignColumns: [posRegisterSessions.organizationId, posRegisterSessions.id], name: "pos_sales_session_fk" }).onDelete("restrict"),
+  uniqueIndex("pos_sales_org_id_unique").on(t.organizationId, t.id),
+  uniqueIndex("pos_sales_org_number_unique").on(t.organizationId, t.saleNumber),
+  check("pos_sales_status_check", sql`${t.status} in ('completed','partially_returned','returned','voided')`),
+  check("pos_sales_amounts_nonnegative", sql`${t.subtotal} >= 0 and ${t.discountTotal} >= 0 and ${t.taxTotal} >= 0 and ${t.total} >= 0 and ${t.returnedTotal} >= 0`),
+  index("pos_sales_org_branch_completed_idx").on(t.organizationId, t.branchId, t.completedAt),
+  index("pos_sales_org_cashier_completed_idx").on(t.organizationId, t.cashierId, t.completedAt),
+]);
+
+export const posSaleLines = pgTable("pos_sale_lines", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  saleId: uuid("sale_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  sku: varchar("sku", { length: 80 }).notNull(),
+  productName: varchar("product_name", { length: 180 }).notNull(),
+  unitAbbreviation: varchar("unit_abbreviation", { length: 20 }).notNull(),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
+  returnedQuantity: numeric("returned_quantity", { precision: 14, scale: 3 }).default("0").notNull(),
+  unitPrice: numeric("unit_price", { precision: 14, scale: 2 }).notNull(),
+  unitCost: numeric("unit_cost", { precision: 14, scale: 2 }).notNull(),
+  discountAmount: numeric("discount_amount", { precision: 14, scale: 2 }).default("0").notNull(),
+  lineTotal: numeric("line_total", { precision: 14, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.saleId], foreignColumns: [posSales.organizationId, posSales.id], name: "pos_sale_lines_sale_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.productId], foreignColumns: [inventoryProducts.organizationId, inventoryProducts.id], name: "pos_sale_lines_product_fk" }).onDelete("restrict"),
+  uniqueIndex("pos_sale_lines_org_id_unique").on(t.organizationId, t.id),
+  check("pos_sale_lines_quantity_positive", sql`${t.quantity} > 0`),
+  check("pos_sale_lines_returned_valid", sql`${t.returnedQuantity} >= 0 and ${t.returnedQuantity} <= ${t.quantity}`),
+  check("pos_sale_lines_amounts_nonnegative", sql`${t.unitPrice} >= 0 and ${t.unitCost} >= 0 and ${t.discountAmount} >= 0 and ${t.lineTotal} >= 0`),
+  index("pos_sale_lines_sale_idx").on(t.organizationId, t.saleId),
+]);
+
+export const posSalePayments = pgTable("pos_sale_payments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  saleId: uuid("sale_id").notNull(),
+  method: varchar("method", { length: 20 }).notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+  reference: varchar("reference", { length: 160 }),
+  status: varchar("status", { length: 20 }).default("captured").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.saleId], foreignColumns: [posSales.organizationId, posSales.id], name: "pos_sale_payments_sale_fk" }).onDelete("restrict"),
+  check("pos_sale_payments_method_check", sql`${t.method} in ('cash','mpesa','card','other')`),
+  check("pos_sale_payments_status_check", sql`${t.status} in ('captured','voided')`),
+  check("pos_sale_payments_amount_positive", sql`${t.amount} > 0`),
+  index("pos_sale_payments_sale_idx").on(t.organizationId, t.saleId),
+]);
+
+export const posCashMovements = pgTable("pos_cash_movements", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  branchId: uuid("branch_id").notNull(),
+  registerSessionId: uuid("register_session_id").notNull(),
+  movementType: varchar("movement_type", { length: 20 }).notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+  reason: varchar("reason", { length: 500 }).notNull(),
+  referenceType: varchar("reference_type", { length: 40 }),
+  referenceId: uuid("reference_id"),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "pos_cash_movements_branch_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.registerSessionId], foreignColumns: [posRegisterSessions.organizationId, posRegisterSessions.id], name: "pos_cash_movements_session_fk" }).onDelete("restrict"),
+  check("pos_cash_movements_type_check", sql`${t.movementType} in ('cash_in','cash_out')`),
+  check("pos_cash_movements_amount_positive", sql`${t.amount} > 0`),
+  index("pos_cash_movements_session_idx").on(t.organizationId, t.registerSessionId, t.createdAt),
+]);
+
+export const posReturns = pgTable("pos_returns", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  branchId: uuid("branch_id").notNull(),
+  saleId: uuid("sale_id").notNull(),
+  registerSessionId: uuid("register_session_id").notNull(),
+  returnNumber: varchar("return_number", { length: 50 }).notNull(),
+  status: varchar("status", { length: 20 }).default("completed").notNull(),
+  reason: varchar("reason", { length: 500 }).notNull(),
+  refundMethod: varchar("refund_method", { length: 20 }).notNull(),
+  refundReference: varchar("refund_reference", { length: 160 }),
+  refundTotal: numeric("refund_total", { precision: 14, scale: 2 }).notNull(),
+  createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "pos_returns_branch_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.saleId], foreignColumns: [posSales.organizationId, posSales.id], name: "pos_returns_sale_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.registerSessionId], foreignColumns: [posRegisterSessions.organizationId, posRegisterSessions.id], name: "pos_returns_session_fk" }).onDelete("restrict"),
+  uniqueIndex("pos_returns_org_number_unique").on(t.organizationId, t.returnNumber),
+  uniqueIndex("pos_returns_org_id_unique").on(t.organizationId, t.id),
+  check("pos_returns_refund_method_check", sql`${t.refundMethod} in ('cash','mpesa','card','other')`),
+  check("pos_returns_refund_positive", sql`${t.refundTotal} > 0`),
+  index("pos_returns_sale_idx").on(t.organizationId, t.saleId),
+]);
+
+export const posReturnLines = pgTable("pos_return_lines", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  returnId: uuid("return_id").notNull(),
+  saleLineId: uuid("sale_line_id").notNull(),
+  productId: uuid("product_id").notNull(),
+  quantity: numeric("quantity", { precision: 14, scale: 3 }).notNull(),
+  refundAmount: numeric("refund_amount", { precision: 14, scale: 2 }).notNull(),
+  restocked: boolean("restocked").default(true).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.returnId], foreignColumns: [posReturns.organizationId, posReturns.id], name: "pos_return_lines_return_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.saleLineId], foreignColumns: [posSaleLines.organizationId, posSaleLines.id], name: "pos_return_lines_sale_line_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.productId], foreignColumns: [inventoryProducts.organizationId, inventoryProducts.id], name: "pos_return_lines_product_fk" }).onDelete("restrict"),
+  check("pos_return_lines_quantity_positive", sql`${t.quantity} > 0`),
+  check("pos_return_lines_refund_nonnegative", sql`${t.refundAmount} >= 0`),
+  index("pos_return_lines_return_idx").on(t.organizationId, t.returnId),
+]);

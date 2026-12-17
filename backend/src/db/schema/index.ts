@@ -12,3 +12,4 @@ export * from "./inventory";
 export * from "./inventory-stocktakes";
 export * from "./inventory-transfers";
 export * from "./inventory-branch-reorder";
+export * from "./pos";

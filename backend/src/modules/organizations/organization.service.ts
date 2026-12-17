@@ -55,6 +55,13 @@ const INITIAL_PERMISSIONS = [
   { key: "inventory.transfers.dispatch", name: "Dispatch stock transfers", description: "Dispatch approved stock transfers." },
   { key: "inventory.transfers.receive", name: "Receive stock transfers", description: "Receive stock at destination branches." },
   { key: "inventory.reports.read", name: "View inventory reports", description: "View inventory dashboard, valuation and movement reports." },
+  { key: "pos.sessions.read", name: "View POS register sessions", description: "View cashier register sessions." },
+  { key: "pos.sessions.manage", name: "Manage POS register sessions", description: "Open and close cashier register sessions." },
+  { key: "pos.sales.create", name: "Create POS sales", description: "Search products and complete POS checkouts." },
+  { key: "pos.sales.read", name: "View POS sales", description: "View sales history and receipts." },
+  { key: "pos.sales.void", name: "Void POS sales", description: "Void eligible cash-only sales." },
+  { key: "pos.cash.manage", name: "Manage POS cash movements", description: "Record register cash-in and cash-out movements." },
+  { key: "pos.returns.manage", name: "Process POS returns", description: "Process partial and full sale returns." },
 ] as const;
 
 function slugify(value: string): string {
@@ -172,11 +179,16 @@ export async function createOrganization(
         .returning();
 
       const inventoryModule = availableModules.find((module) => module.key === "inventory");
+      const posModule = availableModules.find((module) => module.key === "pos");
 
       await tx
         .insert(permissions)
         .values(INITIAL_PERMISSIONS.map((permission) => ({
-          moduleId: permission.key.startsWith("inventory.") ? inventoryModule?.id ?? null : null,
+          moduleId: permission.key.startsWith("inventory.")
+            ? inventoryModule?.id ?? null
+            : permission.key.startsWith("pos.")
+              ? posModule?.id ?? null
+              : null,
           ...permission,
         })))
         .onConflictDoNothing({ target: permissions.key });
