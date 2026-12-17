@@ -10,6 +10,7 @@ import {
   updateUnitHandler,
 } from "./inventory.controller";
 import { stocktakeRouter } from "./stocktake.routes";
+import { transferRouter } from "./transfer.routes";
 
 export const inventoryRouter = Router();
 inventoryRouter.use(authenticate, requireOrganizationContext, requireModule("inventory"));
@@ -35,3 +36,4 @@ inventoryRouter.post("/branches/:branchId/stock/products/:productId/adjustments"
   requireInventoryBranchAccess, requireInventoryPermission("inventory.stock.adjust"), adjustStockHandler);
 
 inventoryRouter.use("/branches/:branchId/stocktakes", stocktakeRouter);
+inventoryRouter.use("/branches/:branchId/transfers", transferRouter);

@@ -1,0 +1,13 @@
+import { Router } from "express";
+import { requireInventoryBranchAccess, requireInventoryPermission } from "../../middleware/inventory.middleware";
+import { approveTransferHandler, cancelTransferHandler, createTransferHandler, dispatchTransferHandler, getTransferHandler, listTransfersHandler, receiveTransferHandler, submitTransferHandler } from "./transfer.controller";
+export const transferRouter=Router({mergeParams:true});
+transferRouter.use(requireInventoryBranchAccess);
+transferRouter.get("/",requireInventoryPermission("inventory.transfers.read"),listTransfersHandler);
+transferRouter.post("/",requireInventoryPermission("inventory.transfers.manage"),createTransferHandler);
+transferRouter.get("/:transferId",requireInventoryPermission("inventory.transfers.read"),getTransferHandler);
+transferRouter.post("/:transferId/submit",requireInventoryPermission("inventory.transfers.manage"),submitTransferHandler);
+transferRouter.post("/:transferId/approve",requireInventoryPermission("inventory.transfers.approve"),approveTransferHandler);
+transferRouter.post("/:transferId/dispatch",requireInventoryPermission("inventory.transfers.dispatch"),dispatchTransferHandler);
+transferRouter.post("/:transferId/receive",requireInventoryPermission("inventory.transfers.receive"),receiveTransferHandler);
+transferRouter.post("/:transferId/cancel",requireInventoryPermission("inventory.transfers.manage"),cancelTransferHandler);

@@ -49,6 +49,11 @@ const INITIAL_PERMISSIONS = [
   { key: "inventory.units.manage", name: "Manage inventory units", description: "Create and update units of measure." },
   { key: "inventory.stock.read", name: "View branch stock", description: "View stock balances and stock movement history." },
   { key: "inventory.stock.adjust", name: "Adjust branch stock", description: "Record authorized stock increases and decreases." },
+  { key: "inventory.transfers.read", name: "View stock transfers", description: "View inter-branch stock transfers." },
+  { key: "inventory.transfers.manage", name: "Manage stock transfers", description: "Create, submit and cancel stock transfers." },
+  { key: "inventory.transfers.approve", name: "Approve stock transfers", description: "Approve submitted stock transfers." },
+  { key: "inventory.transfers.dispatch", name: "Dispatch stock transfers", description: "Dispatch approved stock transfers." },
+  { key: "inventory.transfers.receive", name: "Receive stock transfers", description: "Receive stock at destination branches." },
 ] as const;
 
 function slugify(value: string): string {
