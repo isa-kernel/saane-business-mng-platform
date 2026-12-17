@@ -43,6 +43,13 @@
       "when": 1797467222938,
       "tag": "0005_spotty_silverclaw",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797467626761,
+      "tag": "0006_clammy_professor_monster",
+      "breakpoints": true
     }
   ]
 }

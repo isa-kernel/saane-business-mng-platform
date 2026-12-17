@@ -9,6 +9,7 @@ import {
   listStockMovementsHandler, listUnitsHandler, updateCategoryHandler, updateProductHandler,
   updateUnitHandler,
 } from "./inventory.controller";
+import { stocktakeRouter } from "./stocktake.routes";
 
 export const inventoryRouter = Router();
 inventoryRouter.use(authenticate, requireOrganizationContext, requireModule("inventory"));
@@ -32,3 +33,5 @@ inventoryRouter.get("/branches/:branchId/stock/movements",
   requireInventoryBranchAccess, requireInventoryPermission("inventory.stock.read"), listStockMovementsHandler);
 inventoryRouter.post("/branches/:branchId/stock/products/:productId/adjustments",
   requireInventoryBranchAccess, requireInventoryPermission("inventory.stock.adjust"), adjustStockHandler);
+
+inventoryRouter.use("/branches/:branchId/stocktakes", stocktakeRouter);
