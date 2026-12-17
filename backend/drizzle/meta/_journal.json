@@ -57,6 +57,13 @@
       "when": 1797468652793,
       "tag": "0007_purple_union_jack",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797469803649,
+      "tag": "0008_outstanding_ricochet",
+      "breakpoints": true
     }
   ]
 }

@@ -54,6 +54,7 @@ const INITIAL_PERMISSIONS = [
   { key: "inventory.transfers.approve", name: "Approve stock transfers", description: "Approve submitted stock transfers." },
   { key: "inventory.transfers.dispatch", name: "Dispatch stock transfers", description: "Dispatch approved stock transfers." },
   { key: "inventory.transfers.receive", name: "Receive stock transfers", description: "Receive stock at destination branches." },
+  { key: "inventory.reports.read", name: "View inventory reports", description: "View inventory dashboard, valuation and movement reports." },
 ] as const;
 
 function slugify(value: string): string {
