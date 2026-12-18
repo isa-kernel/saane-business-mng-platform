@@ -6,7 +6,8 @@ import { requireInventoryBranchAccess, requireInventoryPermission } from "../../
 import {
   cashMovementHandler, checkoutHandler, closeRegisterHandler, currentRegisterHandler,
   getSaleHandler, listSalesHandler, openRegisterHandler, returnSaleHandler,
-  searchProductsHandler, voidSaleHandler,
+  searchProductsHandler, voidSaleHandler, salesReportHandler, paymentReconciliationHandler,
+  cashierReportHandler, listReturnsHandler, receiptHandler,
 } from "./pos.controller";
 
 export const posRouter = Router();
@@ -24,3 +25,9 @@ posRouter.get("/branches/:branchId/sales", requireInventoryPermission("pos.sales
 posRouter.get("/branches/:branchId/sales/:saleId", requireInventoryPermission("pos.sales.read"), getSaleHandler);
 posRouter.post("/branches/:branchId/sales/:saleId/void", requireInventoryPermission("pos.sales.void"), voidSaleHandler);
 posRouter.post("/branches/:branchId/sales/:saleId/returns", requireInventoryPermission("pos.returns.manage"), returnSaleHandler);
+
+posRouter.get("/branches/:branchId/reports/sales", requireInventoryPermission("pos.reports.read"), salesReportHandler);
+posRouter.get("/branches/:branchId/reports/cashiers", requireInventoryPermission("pos.reports.read"), cashierReportHandler);
+posRouter.get("/branches/:branchId/reconciliation/payments", requireInventoryPermission("pos.reconciliation.read"), paymentReconciliationHandler);
+posRouter.get("/branches/:branchId/returns", requireInventoryPermission("pos.returns.read"), listReturnsHandler);
+posRouter.get("/branches/:branchId/sales/:saleId/receipt", requireInventoryPermission("pos.receipts.read"), receiptHandler);

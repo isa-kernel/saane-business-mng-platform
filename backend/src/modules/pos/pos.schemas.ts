@@ -60,3 +60,14 @@ export const returnSaleSchema = z.object({
     restock: z.boolean().default(true),
   })).min(1).max(100),
 });
+
+export const reportFilterSchema = z.object({
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+}).refine((v) => !v.from || !v.to || new Date(v.from) <= new Date(v.to), {
+  message: "The from date must be earlier than or equal to the to date.",
+});
+export const returnListSchema = reportFilterSchema.extend({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});

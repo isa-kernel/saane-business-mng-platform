@@ -1,11 +1,12 @@
 import type { Request, Response } from "express";
 import {
   cashMovementSchema, checkoutSchema, closeRegisterSchema, openRegisterSchema,
-  productSearchSchema, returnSaleSchema, saleListSchema, voidSaleSchema,
+  productSearchSchema, returnSaleSchema, saleListSchema, voidSaleSchema, reportFilterSchema, returnListSchema,
 } from "./pos.schemas";
 import {
   closeRegister, checkout, createCashMovement, getCurrentRegister, getSale,
   listSales, openRegister, PosError, returnSale, searchProducts, voidSale,
+  getSalesReport, getPaymentReconciliation, getCashierReport, listReturns,
 } from "./pos.service";
 
 function context(req: Request) {
@@ -77,4 +78,29 @@ export async function returnSaleHandler(req: Request, res: Response) {
   const c = context(req), branchId = id(req, res, "branchId"), saleId = id(req, res, "saleId"); if (!c || !branchId || !saleId) return;
   const p = returnSaleSchema.safeParse(req.body); if (!p.success) return validation(res, "Provide valid return details.", p.error.issues);
   try { res.status(201).json({ success: true, data: await returnSale(c, branchId, saleId, p.data) }); } catch (e) { fail(res, e); }
+}
+
+export async function salesReportHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
+  const p = reportFilterSchema.safeParse(req.query); if (!p.success) return validation(res, "Provide valid report dates.", p.error.issues);
+  try { res.json({ success: true, data: await getSalesReport(c.organizationId, branchId, p.data) }); } catch (e) { fail(res, e); }
+}
+export async function paymentReconciliationHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
+  const p = reportFilterSchema.safeParse(req.query); if (!p.success) return validation(res, "Provide valid reconciliation dates.", p.error.issues);
+  try { res.json({ success: true, data: await getPaymentReconciliation(c.organizationId, branchId, p.data) }); } catch (e) { fail(res, e); }
+}
+export async function cashierReportHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
+  const p = reportFilterSchema.safeParse(req.query); if (!p.success) return validation(res, "Provide valid report dates.", p.error.issues);
+  try { res.json({ success: true, data: { cashiers: await getCashierReport(c.organizationId, branchId, p.data) } }); } catch (e) { fail(res, e); }
+}
+export async function listReturnsHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
+  const p = returnListSchema.safeParse(req.query); if (!p.success) return validation(res, "Provide valid return filters.", p.error.issues);
+  try { res.json({ success: true, data: await listReturns(c.organizationId, branchId, p.data) }); } catch (e) { fail(res, e); }
+}
+export async function receiptHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"), saleId = id(req, res, "saleId"); if (!c || !branchId || !saleId) return;
+  try { res.json({ success: true, data: { receipt: await getSale(c.organizationId, branchId, saleId) } }); } catch (e) { fail(res, e); }
 }

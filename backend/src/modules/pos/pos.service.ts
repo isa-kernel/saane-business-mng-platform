@@ -2,8 +2,8 @@ import { randomBytes } from "node:crypto";
 import { and, desc, eq, gte, ilike, inArray, lte, sql } from "drizzle-orm";
 import { db } from "../../db/client";
 import {
-  auditLogs, branches, inventoryProducts, inventoryStockBalances, inventoryStockMovements,
-  inventoryUnits, modules, posCashMovements, posRegisterSessions, posReturnLines, posReturns,
+  auditLogs, inventoryProducts, inventoryStockBalances, inventoryStockMovements,
+  inventoryUnits, modules, organizations, branches, users, posCashMovements, posRegisterSessions, posReturnLines, posReturns,
   posSaleLines, posSalePayments, posSales,
 } from "../../db/schema";
 
@@ -19,7 +19,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 function code(prefix: string) {
   const d = new Date();
-  return `${prefix}-${d.getUTCFullYear()}${String(d.getUTCMonth()+1).padStart(2,"0")}${String(d.getUTCDate()).padStart(2,"0")}-${randomBytes(4).toString("hex").toUpperCase()}`;
+  return `${prefix}-${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}-${randomBytes(4).toString("hex").toUpperCase()}`;
 }
 function money(value: number) { return Number(value.toFixed(2)); }
 
@@ -246,7 +246,15 @@ export async function getSale(organizationId: string, branchId: string, saleId: 
     db.select().from(posSalePayments).where(and(eq(posSalePayments.organizationId, organizationId), eq(posSalePayments.saleId, saleId))),
     db.select().from(posReturns).where(and(eq(posReturns.organizationId, organizationId), eq(posReturns.saleId, saleId))).orderBy(desc(posReturns.createdAt)),
   ]);
-  return { ...sale, lines, payments, returns };
+  const [[organization], [branch]] = await Promise.all([
+    db.select({ name: organizations.name, legalName: organizations.legalName, email: organizations.email, phone: organizations.phone, website: organizations.website, countryCode: organizations.countryCode, defaultCurrency: organizations.defaultCurrency })
+      .from(organizations).where(eq(organizations.id, organizationId)).limit(1),
+    db.select({ name: branches.name, code: branches.code, email: branches.email, phone: branches.phone, address: branches.address })
+      .from(branches).where(and(eq(branches.id, branchId), eq(branches.organizationId, organizationId))).limit(1),
+  ]);
+  const [cashier] = await db.select({ firstName: users.firstName, lastName: users.lastName, email: users.email })
+    .from(users).where(eq(users.id, sale.cashierId)).limit(1);
+  return { ...sale, organization, branch, cashier, lines, payments, returns };
 }
 export async function voidSale(c: PosContext, branchId: string, saleId: string, reason: string) {
   return db.transaction(async (tx) => {
@@ -368,4 +376,102 @@ export async function returnSale(c: PosContext, branchId: string, saleId: string
     }, branchId, { saleStatus: sale.status, returnedTotal: sale.returnedTotal });
     return { return: record, sale: updatedSale, lines: refundLines };
   });
+}
+
+
+export interface PosReportFilters { from?: string; to?: string; }
+function reportDateFilters(organizationId: string, branchId: string, q: PosReportFilters) {
+  const filters = [eq(posSales.organizationId, organizationId), eq(posSales.branchId, branchId)];
+  if (q.from) filters.push(gte(posSales.completedAt, new Date(q.from)));
+  if (q.to) filters.push(lte(posSales.completedAt, new Date(q.to)));
+  return filters;
+}
+export async function getSalesReport(organizationId: string, branchId: string, q: PosReportFilters) {
+  await assertBranch(db, organizationId, branchId);
+  const filters = reportDateFilters(organizationId, branchId, q);
+  const [summary] = await db.select({
+    saleCount: sql<number>`count(*) filter (where ${posSales.status} <> 'voided')::int`,
+    voidCount: sql<number>`count(*) filter (where ${posSales.status} = 'voided')::int`,
+    grossSales: sql<string>`coalesce(sum(${posSales.subtotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    discounts: sql<string>`coalesce(sum(${posSales.discountTotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    tax: sql<string>`coalesce(sum(${posSales.taxTotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    refunds: sql<string>`coalesce(sum(${posSales.returnedTotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    netSales: sql<string>`coalesce(sum(${posSales.total} - ${posSales.returnedTotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    voidedValue: sql<string>`coalesce(sum(${posSales.total}) filter (where ${posSales.status} = 'voided'),0)::text`,
+  }).from(posSales).where(and(...filters));
+  return { from: q.from ?? null, to: q.to ?? null, summary };
+}
+export async function getPaymentReconciliation(organizationId: string, branchId: string, q: PosReportFilters) {
+  await assertBranch(db, organizationId, branchId);
+  const saleFilters = reportDateFilters(organizationId, branchId, q);
+  const [payments] = await db.select({
+    cash: sql<string>`coalesce(sum(${posSalePayments.amount}) filter (where ${posSalePayments.method} = 'cash' and ${posSalePayments.status} = 'captured' and ${posSales.status} <> 'voided'),0)::text`,
+    mpesa: sql<string>`coalesce(sum(${posSalePayments.amount}) filter (where ${posSalePayments.method} = 'mpesa' and ${posSalePayments.status} = 'captured' and ${posSales.status} <> 'voided'),0)::text`,
+    card: sql<string>`coalesce(sum(${posSalePayments.amount}) filter (where ${posSalePayments.method} = 'card' and ${posSalePayments.status} = 'captured' and ${posSales.status} <> 'voided'),0)::text`,
+    other: sql<string>`coalesce(sum(${posSalePayments.amount}) filter (where ${posSalePayments.method} = 'other' and ${posSalePayments.status} = 'captured' and ${posSales.status} <> 'voided'),0)::text`,
+    voidedPayments: sql<string>`coalesce(sum(${posSalePayments.amount}) filter (where ${posSalePayments.status} = 'voided' or ${posSales.status} = 'voided'),0)::text`,
+  }).from(posSalePayments).innerJoin(posSales, and(
+    eq(posSales.organizationId, posSalePayments.organizationId), eq(posSales.id, posSalePayments.saleId),
+  )).where(and(...saleFilters));
+  const [refunds] = await db.select({
+    cash: sql<string>`coalesce(sum(${posReturns.refundTotal}) filter (where ${posReturns.refundMethod} = 'cash'),0)::text`,
+    mpesa: sql<string>`coalesce(sum(${posReturns.refundTotal}) filter (where ${posReturns.refundMethod} = 'mpesa'),0)::text`,
+    card: sql<string>`coalesce(sum(${posReturns.refundTotal}) filter (where ${posReturns.refundMethod} = 'card'),0)::text`,
+    other: sql<string>`coalesce(sum(${posReturns.refundTotal}) filter (where ${posReturns.refundMethod} = 'other'),0)::text`,
+  }).from(posReturns).where(and(
+    eq(posReturns.organizationId, organizationId), eq(posReturns.branchId, branchId),
+    ...(q.from ? [gte(posReturns.createdAt, new Date(q.from))] : []),
+    ...(q.to ? [lte(posReturns.createdAt, new Date(q.to))] : []),
+  ));
+  return {
+    payments, refunds, netByMethod: {
+      cash: (Number(payments.cash) - Number(refunds.cash)).toFixed(2),
+      mpesa: (Number(payments.mpesa) - Number(refunds.mpesa)).toFixed(2),
+      card: (Number(payments.card) - Number(refunds.card)).toFixed(2),
+      other: (Number(payments.other) - Number(refunds.other)).toFixed(2),
+    }, note: "Internal POS records only; this does not verify transactions with M-Pesa, banks or card processors."
+  };
+}
+export async function getCashierReport(organizationId: string, branchId: string, q: PosReportFilters) {
+  await assertBranch(db, organizationId, branchId);
+  const filters = reportDateFilters(organizationId, branchId, q);
+  const sales = await db.select({
+    cashierId: posSales.cashierId,
+    firstName: users.firstName, lastName: users.lastName,
+    saleCount: sql<number>`count(*) filter (where ${posSales.status} <> 'voided')::int`,
+    voidCount: sql<number>`count(*) filter (where ${posSales.status} = 'voided')::int`,
+    gross: sql<string>`coalesce(sum(${posSales.total}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    discounts: sql<string>`coalesce(sum(${posSales.discountTotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    refunds: sql<string>`coalesce(sum(${posSales.returnedTotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+    net: sql<string>`coalesce(sum(${posSales.total} - ${posSales.returnedTotal}) filter (where ${posSales.status} <> 'voided'),0)::text`,
+  }).from(posSales).innerJoin(users, eq(users.id, posSales.cashierId))
+    .where(and(...filters)).groupBy(posSales.cashierId, users.firstName, users.lastName).orderBy(users.firstName, users.lastName);
+  const sessions = await db.select({
+    cashierId: posRegisterSessions.cashierId,
+    sessionCount: sql<number>`count(*)::int`,
+    closedSessions: sql<number>`count(*) filter (where ${posRegisterSessions.status} = 'closed')::int`,
+    cashDifference: sql<string>`coalesce(sum(${posRegisterSessions.cashDifference}),0)::text`,
+  }).from(posRegisterSessions).where(and(
+    eq(posRegisterSessions.organizationId, organizationId), eq(posRegisterSessions.branchId, branchId),
+    ...(q.from ? [gte(posRegisterSessions.openedAt, new Date(q.from))] : []),
+    ...(q.to ? [lte(posRegisterSessions.openedAt, new Date(q.to))] : []),
+  )).groupBy(posRegisterSessions.cashierId);
+  const sessionMap = new Map(sessions.map((x) => [x.cashierId, x]));
+  return sales.map((x) => ({ ...x, sessions: sessionMap.get(x.cashierId) ?? { sessionCount: 0, closedSessions: 0, cashDifference: "0" } }));
+}
+export async function listReturns(organizationId: string, branchId: string, q: { from?: string; to?: string; page: number; limit: number }) {
+  await assertBranch(db, organizationId, branchId);
+  const filters = [
+    eq(posReturns.organizationId, organizationId), eq(posReturns.branchId, branchId),
+    ...(q.from ? [gte(posReturns.createdAt, new Date(q.from))] : []),
+    ...(q.to ? [lte(posReturns.createdAt, new Date(q.to))] : []),
+  ];
+  const [items, count] = await Promise.all([
+    db.select({ return: posReturns, saleNumber: posSales.saleNumber, cashierFirstName: users.firstName, cashierLastName: users.lastName })
+      .from(posReturns).innerJoin(posSales, and(eq(posSales.organizationId, posReturns.organizationId), eq(posSales.id, posReturns.saleId)))
+      .innerJoin(users, eq(users.id, posReturns.createdBy)).where(and(...filters))
+      .orderBy(desc(posReturns.createdAt)).limit(q.limit).offset((q.page - 1) * q.limit),
+    db.select({ total: sql<number>`count(*)::int` }).from(posReturns).where(and(...filters)),
+  ]);
+  return { items, pagination: { page: q.page, limit: q.limit, total: count[0]?.total ?? 0 } };
 }
