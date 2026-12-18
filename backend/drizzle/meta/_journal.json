@@ -85,6 +85,13 @@
       "when": 1797580225634,
       "tag": "0011_rapid_gambit",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797581385675,
+      "tag": "0012_bitter_quasimodo",
+      "breakpoints": true
     }
   ]
 }
