@@ -1,12 +1,13 @@
 import type { Request, Response } from "express";
 import {
   cashMovementSchema, checkoutSchema, closeRegisterSchema, openRegisterSchema,
-  productSearchSchema, returnSaleSchema, saleListSchema, voidSaleSchema, reportFilterSchema, returnListSchema, decideReturnSchema, receiptSettingsSchema,
+  productSearchSchema, returnSaleSchema, saleListSchema, voidSaleSchema, reportFilterSchema, returnListSchema, decideReturnSchema, receiptSettingsSchema, registerSessionListSchema,
 } from "./pos.schemas";
 import {
   closeRegister, checkout, createCashMovement, getCurrentRegister, getSale,
   listSales, openRegister, PosError, returnSale, searchProducts, voidSale,
   getSalesReport, getPaymentReconciliation, getCashierReport, listReturns, decideReturn, getReceiptSettings, saveReceiptSettings,
+  listRegisterSessions, getRegisterSessionDetail,
 } from "./pos.service";
 
 function context(req: Request) {
@@ -34,6 +35,17 @@ function validation(res: Response, message: string, details: unknown) {
 export async function currentRegisterHandler(req: Request, res: Response) {
   const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
   try { res.json({ success: true, data: { session: await getCurrentRegister(c, branchId) } }); } catch (e) { fail(res, e); }
+}
+export async function registerSessionsHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
+  const p = registerSessionListSchema.safeParse(req.query);
+  if (!p.success) return validation(res, "Provide valid register session filters.", p.error.issues);
+  try { res.json({ success: true, data: await listRegisterSessions(c.organizationId, branchId, p.data) }); } catch (e) { fail(res, e); }
+}
+export async function registerSessionDetailHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"), sessionId = id(req, res, "sessionId");
+  if (!c || !branchId || !sessionId) return;
+  try { res.json({ success: true, data: { detail: await getRegisterSessionDetail(c.organizationId, branchId, sessionId) } }); } catch (e) { fail(res, e); }
 }
 export async function openRegisterHandler(req: Request, res: Response) {
   const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;

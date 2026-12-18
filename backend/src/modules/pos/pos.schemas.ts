@@ -68,6 +68,14 @@ export const reportFilterSchema = z.object({
   message: "The from date must be earlier than or equal to the to date.",
 });
 export const returnListSchema = reportFilterSchema.extend({
+  status: z.enum(["pending", "completed", "rejected"]).optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+export const registerSessionListSchema = reportFilterSchema.extend({
+  status: z.enum(["open", "closed"]).optional(),
+  cashierId: uuid.optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });

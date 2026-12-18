@@ -5,7 +5,7 @@ import { requireModule } from "../../middleware/module.middleware";
 import { requireInventoryBranchAccess, requireInventoryPermission } from "../../middleware/inventory.middleware";
 import {
   cashMovementHandler, checkoutHandler, closeRegisterHandler, currentRegisterHandler,
-  getSaleHandler, listSalesHandler, openRegisterHandler, returnSaleHandler,
+  registerSessionsHandler, registerSessionDetailHandler, getSaleHandler, listSalesHandler, openRegisterHandler, returnSaleHandler,
   searchProductsHandler, voidSaleHandler, salesReportHandler, paymentReconciliationHandler,
   cashierReportHandler, listReturnsHandler, receiptHandler, decideReturnHandler, receiptSettingsHandler, updateReceiptSettingsHandler,
 } from "./pos.controller";
@@ -15,6 +15,8 @@ posRouter.use(authenticate, requireOrganizationContext, requireModule("pos"));
 posRouter.use("/branches/:branchId", requireInventoryBranchAccess);
 
 posRouter.get("/branches/:branchId/register/current", requireInventoryPermission("pos.sessions.read"), currentRegisterHandler);
+posRouter.get("/branches/:branchId/register/sessions", requireInventoryPermission("pos.sessions.read"), registerSessionsHandler);
+posRouter.get("/branches/:branchId/register/sessions/:sessionId", requireInventoryPermission("pos.sessions.read"), registerSessionDetailHandler);
 posRouter.post("/branches/:branchId/register/open", requireInventoryPermission("pos.sessions.manage"), openRegisterHandler);
 posRouter.post("/branches/:branchId/register/:sessionId/close", requireInventoryPermission("pos.sessions.manage"), closeRegisterHandler);
 posRouter.post("/branches/:branchId/register/:sessionId/cash-movements", requireInventoryPermission("pos.cash.manage"), cashMovementHandler);

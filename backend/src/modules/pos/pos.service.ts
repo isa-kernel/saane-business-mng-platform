@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, gte, ilike, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 import { db } from "../../db/client";
 import {
   auditLogs, inventoryProducts, inventoryStockBalances, inventoryStockMovements,
@@ -228,7 +228,21 @@ export async function listSales(organizationId: string, branchId: string, q: {
   if (q.status) filters.push(eq(posSales.status, q.status));
   if (q.from) filters.push(gte(posSales.completedAt, new Date(q.from)));
   if (q.to) filters.push(lte(posSales.completedAt, new Date(q.to)));
-  if (q.q) filters.push(ilike(posSales.saleNumber, `%${q.q}%`));
+  if (q.q) {
+    const term = `%${q.q}%`;
+    filters.push(or(
+      ilike(posSales.saleNumber, term),
+      ilike(posSales.customerName, term),
+      ilike(posSales.customerPhone, term),
+      ilike(posSales.customerEmail, term),
+      sql`exists (
+        select 1 from pos_sale_payments p
+        where p.organization_id = ${organizationId}
+          and p.sale_id = ${posSales.id}
+          and p.reference ilike ${term}
+      )`,
+    )!);
+  }
   const where = and(...filters);
   const [items, count] = await Promise.all([
     db.select().from(posSales).where(where).orderBy(desc(posSales.completedAt)).limit(q.limit).offset((q.page - 1) * q.limit),
@@ -480,8 +494,8 @@ export async function getPaymentReconciliation(organizationId: string, branchId:
     other: sql<string>`coalesce(sum(${posReturns.refundTotal}) filter (where ${posReturns.refundMethod} = 'other'),0)::text`,
   }).from(posReturns).where(and(
     eq(posReturns.organizationId, organizationId), eq(posReturns.branchId, branchId), eq(posReturns.status, "completed"),
-    ...(q.from ? [gte(posReturns.createdAt, new Date(q.from))] : []),
-    ...(q.to ? [lte(posReturns.createdAt, new Date(q.to))] : []),
+    ...(q.from ? [gte(posReturns.decidedAt, new Date(q.from))] : []),
+    ...(q.to ? [lte(posReturns.decidedAt, new Date(q.to))] : []),
   ));
   return {
     payments, refunds, netByMethod: {
@@ -519,19 +533,29 @@ export async function getCashierReport(organizationId: string, branchId: string,
   const sessionMap = new Map(sessions.map((x) => [x.cashierId, x]));
   return sales.map((x) => ({ ...x, sessions: sessionMap.get(x.cashierId) ?? { sessionCount: 0, closedSessions: 0, cashDifference: "0" } }));
 }
-export async function listReturns(organizationId: string, branchId: string, q: { from?: string; to?: string; page: number; limit: number }) {
+export async function listReturns(organizationId: string, branchId: string, q: {
+  from?: string; to?: string; status?: "pending" | "completed" | "rejected";
+  q?: string; page: number; limit: number;
+}) {
   await assertBranch(db, organizationId, branchId);
   const filters = [
     eq(posReturns.organizationId, organizationId), eq(posReturns.branchId, branchId),
-    ...(q.from ? [gte(posReturns.createdAt, new Date(q.from))] : []),
-    ...(q.to ? [lte(posReturns.createdAt, new Date(q.to))] : []),
+    ...(q.from ? [gte(posReturns.decidedAt, new Date(q.from))] : []),
+    ...(q.to ? [lte(posReturns.decidedAt, new Date(q.to))] : []),
+    ...(q.status ? [eq(posReturns.status, q.status)] : []),
+    ...(q.q ? [or(
+      ilike(posReturns.returnNumber, `%${q.q}%`),
+      ilike(posSales.saleNumber, `%${q.q}%`),
+    )!] : []),
   ];
   const [items, count] = await Promise.all([
     db.select({ return: posReturns, saleNumber: posSales.saleNumber, cashierFirstName: users.firstName, cashierLastName: users.lastName })
       .from(posReturns).innerJoin(posSales, and(eq(posSales.organizationId, posReturns.organizationId), eq(posSales.id, posReturns.saleId)))
       .innerJoin(users, eq(users.id, posReturns.createdBy)).where(and(...filters))
       .orderBy(desc(posReturns.createdAt)).limit(q.limit).offset((q.page - 1) * q.limit),
-    db.select({ total: sql<number>`count(*)::int` }).from(posReturns).where(and(...filters)),
+    db.select({ total: sql<number>`count(*)::int` }).from(posReturns)
+      .innerJoin(posSales, and(eq(posSales.organizationId, posReturns.organizationId), eq(posSales.id, posReturns.saleId)))
+      .where(and(...filters)),
   ]);
   return { items, pagination: { page: q.page, limit: q.limit, total: count[0]?.total ?? 0 } };
 }
@@ -567,4 +591,89 @@ export async function saveReceiptSettings(c: PosContext, branchId: string, input
     await audit(tx, c, "pos.receipt_settings.updated", "pos_receipt_settings", saved.id, values, branchId, existing ?? undefined);
     return saved;
   });
+}
+
+
+export async function listRegisterSessions(organizationId: string, branchId: string, q: {
+  from?: string; to?: string; status?: "open" | "closed"; cashierId?: string; page: number; limit: number;
+}) {
+  await assertBranch(db, organizationId, branchId);
+  const filters = [
+    eq(posRegisterSessions.organizationId, organizationId),
+    eq(posRegisterSessions.branchId, branchId),
+    ...(q.from ? [gte(posRegisterSessions.openedAt, new Date(q.from))] : []),
+    ...(q.to ? [lte(posRegisterSessions.openedAt, new Date(q.to))] : []),
+    ...(q.status ? [eq(posRegisterSessions.status, q.status)] : []),
+    ...(q.cashierId ? [eq(posRegisterSessions.cashierId, q.cashierId)] : []),
+  ];
+  const [items, count] = await Promise.all([
+    db.select({
+      session: posRegisterSessions,
+      cashierFirstName: users.firstName,
+      cashierLastName: users.lastName,
+      cashierEmail: users.email,
+    }).from(posRegisterSessions)
+      .innerJoin(users, eq(users.id, posRegisterSessions.cashierId))
+      .where(and(...filters))
+      .orderBy(desc(posRegisterSessions.openedAt))
+      .limit(q.limit).offset((q.page - 1) * q.limit),
+    db.select({ total: sql<number>`count(*)::int` })
+      .from(posRegisterSessions).where(and(...filters)),
+  ]);
+  return { items, pagination: { page: q.page, limit: q.limit, total: count[0]?.total ?? 0 } };
+}
+
+export async function getRegisterSessionDetail(organizationId: string, branchId: string, sessionId: string) {
+  await assertBranch(db, organizationId, branchId);
+  const [session] = await db.select({
+    session: posRegisterSessions,
+    cashierFirstName: users.firstName,
+    cashierLastName: users.lastName,
+    cashierEmail: users.email,
+  }).from(posRegisterSessions)
+    .innerJoin(users, eq(users.id, posRegisterSessions.cashierId))
+    .where(and(
+      eq(posRegisterSessions.id, sessionId),
+      eq(posRegisterSessions.organizationId, organizationId),
+      eq(posRegisterSessions.branchId, branchId),
+    )).limit(1);
+  if (!session) throw new PosError("Register session not found.", 404, "REGISTER_SESSION_NOT_FOUND");
+
+  const [movements, sales] = await Promise.all([
+    db.select().from(posCashMovements).where(and(
+      eq(posCashMovements.organizationId, organizationId),
+      eq(posCashMovements.branchId, branchId),
+      eq(posCashMovements.registerSessionId, sessionId),
+    )).orderBy(posCashMovements.createdAt),
+    db.select({
+      sale: posSales,
+      cashierFirstName: users.firstName,
+      cashierLastName: users.lastName,
+    }).from(posSales).innerJoin(users, eq(users.id, posSales.cashierId))
+      .where(and(
+        eq(posSales.organizationId, organizationId),
+        eq(posSales.branchId, branchId),
+        eq(posSales.registerSessionId, sessionId),
+      )).orderBy(posSales.completedAt),
+  ]);
+
+  const cashIn = movements.filter((m) => m.movementType === "cash_in")
+    .reduce((sum, m) => sum + Number(m.amount), 0);
+  const cashOut = movements.filter((m) => m.movementType === "cash_out")
+    .reduce((sum, m) => sum + Number(m.amount), 0);
+  const expected = money(Number(session.session.openingFloat) + cashIn - cashOut);
+  return {
+    ...session,
+    reconciliation: {
+      openingFloat: session.session.openingFloat,
+      cashIn: money(cashIn).toFixed(2),
+      cashOut: money(cashOut).toFixed(2),
+      expectedCash: expected.toFixed(2),
+      countedCash: session.session.countedCash,
+      cashDifference: session.session.cashDifference,
+      isClosed: session.session.status === "closed",
+    },
+    movements,
+    sales,
+  };
 }
