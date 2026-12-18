@@ -2,7 +2,8 @@ import { and, asc, desc, eq, gte, lte, ilike, or, sql, inArray } from "drizzle-o
 import { randomUUID } from "node:crypto";
 import { db } from "../../db/client";
 import {
-  auditLogs, branches, modules, organizationMemberships, membershipBranches,
+  auditLogs, branches, modules, organizationModules, organizationMemberships, membershipBranches,
+  financeInvoices, financeInvoiceLines, financeAccounts,
   crmCustomers, crmContacts, crmCustomerGroups, crmCustomerGroupMembers,
   crmLeads, crmPipelines, crmPipelineStages, crmOpportunities,
   crmActivities, crmTasks, crmQuotes, crmQuoteLines,
@@ -410,4 +411,65 @@ export async function getCrmReports(orgId:string,branchId:string){
     db.select({status:crmQuotes.status,count:sql<number>`count(*)::int`,value:sql<string>`coalesce(sum(${crmQuotes.total}),0)::text`}).from(crmQuotes).where(and(eq(crmQuotes.organizationId,orgId),eq(crmQuotes.branchId,branchId))).groupBy(crmQuotes.status),
   ]);
   return {leadStatuses,opportunityStages,taskStatuses,quoteStatuses};
+}
+
+export async function convertAcceptedQuoteToInvoice(c:CrmContext,branchId:string,quoteId:string){
+ return db.transaction(async tx=>{
+  const [quote]=await tx.select().from(crmQuotes).where(and(
+   eq(crmQuotes.id,quoteId),eq(crmQuotes.organizationId,c.organizationId),eq(crmQuotes.branchId,branchId)
+  )).for("update").limit(1);
+  if(!quote)throw new CrmError("Quote not found in this branch.",404,"QUOTE_NOT_FOUND");
+  if(quote.convertedInvoiceId){
+   const [invoice]=await tx.select().from(financeInvoices).where(and(
+    eq(financeInvoices.id,quote.convertedInvoiceId),eq(financeInvoices.organizationId,c.organizationId)
+   )).limit(1);
+   return {invoice,created:false};
+  }
+  if(quote.status!=="accepted")throw new CrmError("Only accepted quotes can be converted to Finance invoices.",409,"QUOTE_NOT_ACCEPTED");
+  const [financeModule]=await tx.select({id:modules.id}).from(modules).where(eq(modules.key,"finance")).limit(1);
+  if(!financeModule)throw new CrmError("Finance module is not registered.",409,"FINANCE_MODULE_NOT_REGISTERED");
+  const [enabled]=await tx.select({id:organizationModules.id}).from(organizationModules).where(and(
+   eq(organizationModules.organizationId,c.organizationId),eq(organizationModules.moduleId,financeModule.id),eq(organizationModules.status,"enabled")
+  )).limit(1);
+  if(!enabled)throw new CrmError("Finance must be enabled for this organization before converting quotes.",409,"FINANCE_MODULE_DISABLED");
+  const [customer]=await tx.select().from(crmCustomers).where(and(
+   eq(crmCustomers.id,quote.customerId),eq(crmCustomers.organizationId,c.organizationId),eq(crmCustomers.branchId,branchId)
+  )).limit(1);
+  if(!customer)throw new CrmError("The quote customer could not be found.",404,"QUOTE_CUSTOMER_NOT_FOUND");
+  const [revenue]=await tx.select().from(financeAccounts).where(and(
+   eq(financeAccounts.organizationId,c.organizationId),eq(financeAccounts.code,"4000"),
+   eq(financeAccounts.accountType,"revenue"),eq(financeAccounts.isActive,true)
+  )).limit(1);
+  if(!revenue)throw new CrmError("The default Sales Revenue account (4000) is missing or inactive. Run Finance setup.",409,"FINANCE_REVENUE_ACCOUNT_MISSING");
+  const quoteLines=await tx.select().from(crmQuoteLines).where(and(
+   eq(crmQuoteLines.organizationId,c.organizationId),eq(crmQuoteLines.quoteId,quote.id)
+  ));
+  if(!quoteLines.length)throw new CrmError("The accepted quote has no lines.",409,"QUOTE_LINES_MISSING");
+  const invoiceNumber=`CRM-${quote.id.toUpperCase()}`;
+  const [invoice]=await tx.insert(financeInvoices).values({
+   organizationId:c.organizationId,branchId,invoiceNumber,customerName:customer.name,
+   customerEmail:customer.email??null,customerPhone:customer.phone??null,
+   issueDate:quote.issueDate,dueDate:quote.expiryDate,currency:quote.currency,
+   subtotal:quote.subtotal,discountTotal:quote.discountTotal,taxTotal:quote.taxTotal,total:quote.total,
+   amountPaid:"0",status:"draft",notes:`Converted from CRM quote ${quote.quoteNumber}. ${quote.notes??""}`.trim(),
+   createdBy:c.userId
+  }).returning();
+  await tx.insert(financeInvoiceLines).values(quoteLines.map((line:any)=>({
+   organizationId:c.organizationId,invoiceId:invoice.id,description:line.description,
+   quantity:line.quantity,unitPrice:line.unitPrice,discountAmount:line.discountAmount,
+   taxAmount:line.taxAmount,revenueAccountId:revenue.id
+  })));
+  const [updatedQuote]=await tx.update(crmQuotes).set({convertedInvoiceId:invoice.id,updatedAt:new Date()})
+   .where(and(eq(crmQuotes.id,quote.id),eq(crmQuotes.organizationId,c.organizationId))).returning();
+  await audit(tx,c,"crm.quote.converted_to_finance_invoice","crm_quote",quote.id,
+   {quoteNumber:quote.quoteNumber,invoiceId:invoice.id,invoiceNumber:invoice.invoiceNumber},branchId);
+  const [finance]=await tx.select({id:modules.id}).from(modules).where(eq(modules.key,"finance")).limit(1);
+  await tx.insert(auditLogs).values({
+   organizationId:c.organizationId,userId:c.userId,branchId,moduleId:finance?.id??null,
+   action:"finance.invoice.created_from_crm_quote",entityType:"finance_invoice",entityId:invoice.id,
+   newValues:{invoiceNumber:invoice.invoiceNumber,sourceQuoteId:quote.id,sourceQuoteNumber:quote.quoteNumber},
+   metadata:{source:"crm_integration"},outcome:"success",ipAddress:c.ipAddress,userAgent:c.userAgent
+  });
+  return {invoice,quote:updatedQuote,created:true};
+ });
 }

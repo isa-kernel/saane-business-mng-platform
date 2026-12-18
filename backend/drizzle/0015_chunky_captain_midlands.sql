@@ -1,0 +1,3 @@
+ALTER TABLE "crm_quotes" ADD COLUMN "converted_invoice_id" uuid;--> statement-breakpoint
+ALTER TABLE "crm_quotes" ADD CONSTRAINT "crm_quotes_converted_invoice_fk" FOREIGN KEY ("organization_id","converted_invoice_id") REFERENCES "public"."finance_invoices"("organization_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "crm_quotes_converted_invoice_unique" ON "crm_quotes" USING btree ("converted_invoice_id");

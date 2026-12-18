@@ -66,3 +66,9 @@ export function quotesHandler(req:Request,res:Response){const c=context(req),bra
 export function createQuoteHandler(req:Request,res:Response){const c=context(req),branchId=id(req,res,"branchId");if(!c||!branchId)return;const p=parsed<any>(res,s.quoteSchema,req.body,"Provide valid quotation details.");if(!p)return;run(res,()=>service.createQuote(c,branchId,p),201);}
 export function getQuoteHandler(req:Request,res:Response){const c=context(req),branchId=id(req,res,"branchId"),quoteId=id(req,res,"quoteId");if(!c||!branchId||!quoteId)return;run(res,()=>service.getQuote(c.organizationId,branchId,quoteId));}
 export function updateQuoteStatusHandler(req:Request,res:Response){const c=context(req),branchId=id(req,res,"branchId"),quoteId=id(req,res,"quoteId");if(!c||!branchId||!quoteId)return;const p=parsed<any>(res,s.quoteStatusSchema,req.body,"Provide a valid quotation status.");if(!p)return;run(res,()=>service.updateQuoteStatus(c,branchId,quoteId,p.status));}
+
+export function convertQuoteToInvoiceHandler(req:Request,res:Response){
+ const c=context(req),branchId=id(req,res,"branchId"),quoteId=id(req,res,"quoteId");
+ if(!c||!branchId||!quoteId)return;
+ run(res,()=>service.convertAcceptedQuoteToInvoice(c,branchId,quoteId),201);
+}

@@ -37,3 +37,23 @@ export async function reconcileBankTransactionHandler(req:Request,res:Response){
 export async function reportsHandler(req:Request,res:Response){const c=context(req);if(!c)return;const f=filters(req);try{const report=String(req.params.report);let data:unknown;if(report==="trial-balance")data=await service.trialBalance(c.organizationId,branch(req),f.from,f.to);else if(report==="income-statement")data=await service.incomeStatement(c.organizationId,branch(req),f.from,f.to);else if(report==="balance-sheet")data=await service.balanceSheet(c.organizationId,branch(req),f.to);else if(report==="cash-flow")data=await service.cashFlowStatement(c.organizationId,branch(req),f.from,f.to);else {res.status(404).json({success:false,error:{code:"REPORT_NOT_FOUND",message:"Report not found."}});return;}res.json({success:true,data:{report:data}});}catch(e){fail(res,e);}}
 export async function ledgerHandler(req:Request,res:Response){const c=context(req),accountId=id(req,res,"accountId");if(!c||!accountId)return;const f=filters(req);try{res.json({success:true,data:await service.generalLedger(c.organizationId,branch(req),accountId,f.from,f.to)});}catch(e){fail(res,e);}}
 export async function dashboardHandler(req:Request,res:Response){const c=context(req);if(!c)return;try{res.json({success:true,data:await service.financeDashboard(c.organizationId,branch(req))});}catch(e){fail(res,e);}}
+
+export async function postPosSaleIntegrationHandler(req:Request,res:Response){
+ const c=context(req),branchId=id(req,res,"branchId"),saleId=id(req,res,"saleId");if(!c||!branchId||!saleId)return;
+ try{res.status(200).json({success:true,data:await service.postPosSaleToLedger(c,branchId,saleId)});}catch(e){fail(res,e);}
+}
+export async function postPosReturnIntegrationHandler(req:Request,res:Response){
+ const c=context(req),branchId=id(req,res,"branchId"),returnId=id(req,res,"returnId");if(!c||!branchId||!returnId)return;
+ try{res.status(200).json({success:true,data:await service.postPosReturnToLedger(c,branchId,returnId)});}catch(e){fail(res,e);}
+}
+export async function postPayrollIntegrationHandler(req:Request,res:Response){
+ const c=context(req),branchId=id(req,res,"branchId"),runId=id(req,res,"runId");if(!c||!branchId||!runId)return;
+ const p=z.object({paymentAccountId:uuidSchema}).safeParse(req.body);
+ if(!p.success){res.status(400).json({success:false,error:{code:"VALIDATION_ERROR",message:"Select the asset account used to pay payroll.",details:p.error.issues}});return;}
+ try{res.status(200).json({success:true,data:await service.postPayrollToLedger(c,branchId,runId,p.data.paymentAccountId)});}catch(e){fail(res,e);}
+}
+
+export async function postPosVoidIntegrationHandler(req:Request,res:Response){
+ const c=context(req),branchId=id(req,res,"branchId"),saleId=id(req,res,"saleId");if(!c||!branchId||!saleId)return;
+ try{res.status(200).json({success:true,data:await service.postPosVoidToLedger(c,branchId,saleId)});}catch(e){fail(res,e);}
+}

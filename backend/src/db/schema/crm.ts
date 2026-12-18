@@ -5,6 +5,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { organizations, branches } from "./organizations";
 import { users } from "./users";
+import { financeInvoices } from "./finance";
 
 export const crmCustomers = pgTable("crm_customers", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -241,6 +242,7 @@ export const crmQuotes = pgTable("crm_quotes", {
   taxTotal: numeric("tax_total", { precision: 16, scale: 2 }).default("0").notNull(),
   total: numeric("total", { precision: 16, scale: 2 }).notNull(),
   status: varchar("status", { length: 15 }).default("draft").notNull(),
+  convertedInvoiceId: uuid("converted_invoice_id"),
   notes: text("notes"),
   createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
@@ -249,6 +251,8 @@ export const crmQuotes = pgTable("crm_quotes", {
   foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "crm_quotes_branch_fk" }).onDelete("restrict"),
   foreignKey({ columns: [t.organizationId, t.customerId], foreignColumns: [crmCustomers.organizationId, crmCustomers.id], name: "crm_quotes_customer_fk" }).onDelete("restrict"),
   foreignKey({ columns: [t.organizationId, t.opportunityId], foreignColumns: [crmOpportunities.organizationId, crmOpportunities.id], name: "crm_quotes_opportunity_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.convertedInvoiceId], foreignColumns: [financeInvoices.organizationId, financeInvoices.id], name: "crm_quotes_converted_invoice_fk" }).onDelete("restrict"),
+  uniqueIndex("crm_quotes_converted_invoice_unique").on(t.convertedInvoiceId),
   uniqueIndex("crm_quotes_org_id_unique").on(t.organizationId, t.id),
   uniqueIndex("crm_quotes_org_number_unique").on(t.organizationId, t.quoteNumber),
   check("crm_quotes_status_check", sql`${t.status} in ('draft','sent','accepted','rejected','expired','cancelled')`),

@@ -50,3 +50,5 @@ crmRouter.get("/branches/:branchId/quotes", requireInventoryPermission("crm.quot
 crmRouter.post("/branches/:branchId/quotes", requireInventoryPermission("crm.quotes.manage"), c.createQuoteHandler);
 crmRouter.get("/branches/:branchId/quotes/:quoteId", requireInventoryPermission("crm.quotes.read"), c.getQuoteHandler);
 crmRouter.patch("/branches/:branchId/quotes/:quoteId/status", requireInventoryPermission("crm.quotes.manage"), c.updateQuoteStatusHandler);
+
+crmRouter.post("/branches/:branchId/quotes/:quoteId/convert-to-invoice",requireInventoryPermission("crm.quotes.manage"),c.convertQuoteToInvoiceHandler);

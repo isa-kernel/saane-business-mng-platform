@@ -36,3 +36,10 @@ financeRouter.post("/branches/:branchId/bank-accounts/:bankAccountId/transaction
 financeRouter.get("/branches/:branchId/reports/:report",requireInventoryBranchAccess,requireInventoryPermission("finance.reports.read"),c.reportsHandler);
 financeRouter.get("/branches/:branchId/accounts/:accountId/ledger",requireInventoryBranchAccess,requireInventoryPermission("finance.reports.read"),c.ledgerHandler);
 financeRouter.get("/branches/:branchId/dashboard",requireInventoryBranchAccess,requireInventoryPermission("finance.dashboard.read"),c.dashboardHandler);
+
+// Cross-module posting is explicit and idempotent; it never silently duplicates journals.
+financeRouter.post("/branches/:branchId/integrations/pos-sales/:saleId/post",requireInventoryBranchAccess,requireInventoryPermission("finance.journals.manage"),c.postPosSaleIntegrationHandler);
+financeRouter.post("/branches/:branchId/integrations/pos-returns/:returnId/post",requireInventoryBranchAccess,requireInventoryPermission("finance.journals.manage"),c.postPosReturnIntegrationHandler);
+financeRouter.post("/branches/:branchId/integrations/payroll/:runId/post",requireInventoryBranchAccess,requireInventoryPermission("finance.journals.manage"),c.postPayrollIntegrationHandler);
+
+financeRouter.post("/branches/:branchId/integrations/pos-voids/:saleId/post",requireInventoryBranchAccess,requireInventoryPermission("finance.journals.manage"),c.postPosVoidIntegrationHandler);

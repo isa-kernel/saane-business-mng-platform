@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, lte, sql, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "../../db/client";
-import { auditLogs, branches, organizations, financeAccounts, financeBankAccounts, financeBankTransactions, financeExpenses, financeBills, financeBillPayments, financeInvoiceLines, financeInvoicePayments, financeInvoices, financeJournalLines, financeJournals, financePeriods, modules } from "../../db/schema";
+import { auditLogs, branches, organizations, financeAccounts, financeBankAccounts, financeBankTransactions, financeExpenses, financeBills, financeBillPayments, financeInvoiceLines, financeInvoicePayments, financeInvoices, financeJournalLines, financeJournals, financePeriods, modules, organizationModules, posSales, posSalePayments, posSaleLines, posReturns, posReturnLines, inventoryProducts, hrPayrollRuns } from "../../db/schema";
 
 export class FinanceError extends Error {
   constructor(message: string, public readonly statusCode: number, public readonly code: string) { super(message); this.name = "FinanceError"; }
@@ -94,3 +94,195 @@ export async function balanceSheet(orgId:string,branchId:string,to?:string) { co
 export async function generalLedger(orgId:string,branchId:string,accountId:string,from?:string,to?:string) { const f=[eq(financeJournalLines.organizationId,orgId),eq(financeJournalLines.accountId,accountId),eq(financeJournals.branchId,branchId),eq(financeJournals.status,"posted")];if(from)f.push(gte(financeJournals.entryDate,from));if(to)f.push(lte(financeJournals.entryDate,to));const [account]=await db.select().from(financeAccounts).where(and(eq(financeAccounts.id,accountId),eq(financeAccounts.organizationId,orgId))).limit(1);if(!account)throw new FinanceError("Account not found.",404,"ACCOUNT_NOT_FOUND");const lines=await db.select({date:financeJournals.entryDate,journalNumber:financeJournals.journalNumber,journalId:financeJournals.id,journalDescription:financeJournals.description,lineDescription:financeJournalLines.description,debit:financeJournalLines.debit,credit:financeJournalLines.credit}).from(financeJournalLines).innerJoin(financeJournals,and(eq(financeJournals.id,financeJournalLines.journalId),eq(financeJournals.organizationId,financeJournalLines.organizationId))).where(and(...f)).orderBy(asc(financeJournals.entryDate),asc(financeJournals.createdAt));let running=0;return {account,lines:lines.map(l=>{running=money(running+(account.normalBalance==="debit"?number(l.debit)-number(l.credit):number(l.credit)-number(l.debit)));return {...l,runningBalance:running};})}; }
 export async function cashFlowStatement(orgId:string,branchId:string,from?:string,to?:string) { const [cashAccountRows,bankRows]=await Promise.all([db.select({id:financeAccounts.id,code:financeAccounts.code,name:financeAccounts.name}).from(financeAccounts).where(and(eq(financeAccounts.organizationId,orgId),eq(financeAccounts.code,"1000"),eq(financeAccounts.isActive,true))),db.select({accountId:financeBankAccounts.accountId}).from(financeBankAccounts).where(and(eq(financeBankAccounts.organizationId,orgId),eq(financeBankAccounts.branchId,branchId),eq(financeBankAccounts.isActive,true)))]);const ids=[...new Set([...cashAccountRows.map(a=>a.id),...bankRows.map(a=>a.accountId)])];if(!ids.length)return {cashAccounts:[],inflows:0,outflows:0,netCashFlow:0};const f=[eq(financeJournalLines.organizationId,orgId),eq(financeJournals.branchId,branchId),eq(financeJournals.status,"posted"),inArray(financeJournalLines.accountId,ids)];if(from)f.push(gte(financeJournals.entryDate,from));if(to)f.push(lte(financeJournals.entryDate,to));const rows=await db.select({debit:sql<string>`coalesce(sum(${financeJournalLines.debit}),0)::text`,credit:sql<string>`coalesce(sum(${financeJournalLines.credit}),0)::text`}).from(financeJournalLines).innerJoin(financeJournals,and(eq(financeJournals.id,financeJournalLines.journalId),eq(financeJournals.organizationId,financeJournalLines.organizationId))).where(and(...f));const inflows=number(rows[0]?.debit),outflows=number(rows[0]?.credit);return {cashAccounts:[...cashAccountRows,...bankRows],inflows:money(inflows),outflows:money(outflows),netCashFlow:money(inflows-outflows)}; }
 export async function financeDashboard(orgId:string,branchId:string) { const [tb,invoiceRows,billRows,expenseRows,bankRows]=await Promise.all([trialBalance(orgId,branchId),db.select({total:sql<string>`coalesce(sum(${financeInvoices.total} - ${financeInvoices.amountPaid}),0)::text`}).from(financeInvoices).where(and(eq(financeInvoices.organizationId,orgId),eq(financeInvoices.branchId,branchId),sql`${financeInvoices.status} in ('issued','partially_paid')`)),db.select({total:sql<string>`coalesce(sum(${financeBills.amount} - ${financeBills.amountPaid}),0)::text`}).from(financeBills).where(and(eq(financeBills.organizationId,orgId),eq(financeBills.branchId,branchId),sql`${financeBills.status} in ('issued','partially_paid')`)),db.select({total:sql<string>`coalesce(sum(${financeExpenses.amount}),0)::text`}).from(financeExpenses).where(and(eq(financeExpenses.organizationId,orgId),eq(financeExpenses.branchId,branchId))),db.select({id:financeBankAccounts.id,name:financeBankAccounts.name,currency:financeBankAccounts.currency,openingBalance:financeBankAccounts.openingBalance}).from(financeBankAccounts).where(and(eq(financeBankAccounts.organizationId,orgId),eq(financeBankAccounts.branchId,branchId),eq(financeBankAccounts.isActive,true)))]);return {trialBalanceTotals:{debit:money(tb.reduce((s,r)=>s+r.debit,0)),credit:money(tb.reduce((s,r)=>s+r.credit,0))},outstandingReceivables:number(invoiceRows[0]?.total),outstandingPayables:number(billRows[0]?.total),recordedExpenses:number(expenseRows[0]?.total),bankAccounts:bankRows}; }
+
+async function requireSourceModule(tx:any, organizationId:string, key:string) {
+  const [module] = await tx.select({id:modules.id}).from(modules).where(eq(modules.key,key)).limit(1);
+  if (!module) throw new FinanceError(`${key.toUpperCase()} module is not registered.`,409,"SOURCE_MODULE_NOT_REGISTERED");
+  const [enabled] = await tx.select({id:organizationModules.id}).from(organizationModules)
+    .where(and(eq(organizationModules.organizationId,organizationId),eq(organizationModules.moduleId,module.id),eq(organizationModules.status,"enabled"))).limit(1);
+  if (!enabled) throw new FinanceError(`${key.toUpperCase()} module is not enabled for this organization.`,409,"SOURCE_MODULE_DISABLED");
+}
+async function accountByCode(tx:any, organizationId:string, code:string) {
+  const [account] = await tx.select().from(financeAccounts).where(and(
+    eq(financeAccounts.organizationId,organizationId),eq(financeAccounts.code,code),eq(financeAccounts.isActive,true)
+  )).limit(1);
+  if (!account) throw new FinanceError(`Required finance account ${code} is missing or inactive. Run Finance setup or activate the account.`,409,"INTEGRATION_ACCOUNT_MISSING");
+  return account;
+}
+async function periodForDate(tx:any, organizationId:string, date:string) {
+  const [period] = await tx.select().from(financePeriods).where(and(
+    eq(financePeriods.organizationId,organizationId),eq(financePeriods.status,"open"),
+    lte(financePeriods.startDate,date),gte(financePeriods.endDate,date)
+  )).limit(1);
+  if (!period) throw new FinanceError(`No open financial period contains ${date}.`,409,"NO_OPEN_PERIOD");
+  return period;
+}
+async function postIntegrationJournal(tx:any, context:FinanceContext, input:{branchId:string;date:string;description:string;sourceType:string;sourceId:string;lines:FinanceLineInput[]}) {
+  const [existing] = await tx.select().from(financeJournals).where(and(
+    eq(financeJournals.organizationId,context.organizationId),eq(financeJournals.sourceType,input.sourceType),
+    eq(financeJournals.sourceId,input.sourceId)
+  )).limit(1);
+  if (existing) return {journal:existing,created:false};
+  const period = await periodForDate(tx,context.organizationId,input.date);
+  const journal = await createJournalTx(tx,context,{branchId:input.branchId,periodId:period.id,entryDate:input.date,
+    description:input.description,sourceType:input.sourceType,sourceId:input.sourceId,lines:input.lines});
+  const [posted] = await tx.update(financeJournals).set({status:"posted",postedBy:context.userId,postedAt:new Date(),updatedAt:new Date()})
+    .where(eq(financeJournals.id,journal.id)).returning();
+  await audit(tx,context,"finance.integration.posted","finance_journal",posted.id,
+    {sourceType:input.sourceType,sourceId:input.sourceId,journalNumber:posted.journalNumber},input.branchId);
+  return {journal:posted,created:true};
+}
+
+export async function postPosSaleToLedger(context:FinanceContext,branchId:string,saleId:string) {
+  return db.transaction(async tx=>{
+    await requireSourceModule(tx,context.organizationId,"pos");
+    const [sale] = await tx.select().from(posSales).where(and(
+      eq(posSales.id,saleId),eq(posSales.organizationId,context.organizationId),eq(posSales.branchId,branchId)
+    )).for("update").limit(1);
+    if(!sale) throw new FinanceError("POS sale not found in this branch.",404,"POS_SALE_NOT_FOUND");
+    if(sale.status==="voided") throw new FinanceError("Voided sales are not posted to the ledger.",409,"POS_SALE_NOT_POSTABLE");
+    const [existing] = await tx.select().from(financeJournals).where(and(
+      eq(financeJournals.organizationId,context.organizationId),eq(financeJournals.sourceType,"pos_sale"),eq(financeJournals.sourceId,sale.id)
+    )).limit(1);
+    if(existing) return {journal:existing,created:false};
+    const payments = await tx.select().from(posSalePayments).where(and(
+      eq(posSalePayments.organizationId,context.organizationId),eq(posSalePayments.saleId,sale.id),eq(posSalePayments.status,"captured")
+    ));
+    if(!payments.length) throw new FinanceError("The sale has no captured payments.",409,"POS_PAYMENTS_MISSING");
+    const totalPaid=money(payments.reduce((sum:any,p:any)=>sum+number(p.amount),0));
+    if(Math.abs(totalPaid-number(sale.total))>0.009) throw new FinanceError("Captured POS payments do not equal the sale total.",409,"POS_PAYMENT_TOTAL_MISMATCH");
+    const cash=money(payments.filter((p:any)=>p.method==="cash").reduce((sum:number,p:any)=>sum+number(p.amount),0));
+    const nonCash=money(totalPaid-cash);
+    const cashAccount=await accountByCode(tx,context.organizationId,"1000");
+    const bankAccount=await accountByCode(tx,context.organizationId,"1010");
+    const revenueAccount=await accountByCode(tx,context.organizationId,"4000");
+    const lines:FinanceLineInput[]=[];
+    if(cash>0) lines.push({accountId:cashAccount.id,debit:cash,credit:0,description:"Cash received"});
+    if(nonCash>0) lines.push({accountId:bankAccount.id,debit:nonCash,credit:0,description:"Electronic/card settlement clearing"});
+    const tax=number(sale.taxTotal);
+    const revenue=money(number(sale.total)-tax);
+    if(revenue>0) lines.push({accountId:revenueAccount.id,debit:0,credit:revenue,description:"POS sales revenue"});
+    if(tax>0){const taxAccount=await accountByCode(tx,context.organizationId,"2100");lines.push({accountId:taxAccount.id,debit:0,credit:tax,description:"Sales tax payable"});}
+    const saleLines=await tx.select({
+      quantity:posSaleLines.quantity,unitCost:posSaleLines.unitCost,trackInventory:inventoryProducts.trackInventory
+    }).from(posSaleLines).innerJoin(inventoryProducts,and(
+      eq(inventoryProducts.organizationId,posSaleLines.organizationId),eq(inventoryProducts.id,posSaleLines.productId)
+    )).where(and(eq(posSaleLines.organizationId,context.organizationId),eq(posSaleLines.saleId,sale.id)));
+    const cogs=money(saleLines.filter((l:any)=>l.trackInventory).reduce((sum:number,l:any)=>sum+number(l.quantity)*number(l.unitCost),0));
+    if(cogs>0){
+      const inventory=await accountByCode(tx,context.organizationId,"1200");
+      const cost=await accountByCode(tx,context.organizationId,"5000");
+      lines.push({accountId:cost.id,debit:cogs,credit:0,description:"Cost of goods sold"});
+      lines.push({accountId:inventory.id,debit:0,credit:cogs,description:"Inventory relieved"});
+    }
+    return postIntegrationJournal(tx,context,{branchId,date:sale.completedAt.toISOString().slice(0,10),
+      description:`POS sale ${sale.saleNumber}`,sourceType:"pos_sale",sourceId:sale.id,lines});
+  });
+}
+
+export async function postPosReturnToLedger(context:FinanceContext,branchId:string,returnId:string) {
+  return db.transaction(async tx=>{
+    await requireSourceModule(tx,context.organizationId,"pos");
+    const [record]=await tx.select().from(posReturns).where(and(
+      eq(posReturns.id,returnId),eq(posReturns.organizationId,context.organizationId),eq(posReturns.branchId,branchId)
+    )).for("update").limit(1);
+    if(!record) throw new FinanceError("POS return not found in this branch.",404,"POS_RETURN_NOT_FOUND");
+    if(record.status!=="completed") throw new FinanceError("Only completed POS returns can be posted.",409,"POS_RETURN_NOT_POSTABLE");
+    const [saleJournal]=await tx.select({id:financeJournals.id}).from(financeJournals).where(and(
+      eq(financeJournals.organizationId,context.organizationId),eq(financeJournals.sourceType,"pos_sale"),eq(financeJournals.sourceId,record.saleId),eq(financeJournals.status,"posted")
+    )).limit(1);
+    if(!saleJournal) throw new FinanceError("Post the original POS sale to Finance before posting its return.",409,"ORIGINAL_SALE_NOT_POSTED");
+    const [existing]=await tx.select().from(financeJournals).where(and(
+      eq(financeJournals.organizationId,context.organizationId),eq(financeJournals.sourceType,"pos_return"),eq(financeJournals.sourceId,record.id)
+    )).limit(1);
+    if(existing) return {journal:existing,created:false};
+    const refund=number(record.refundTotal);
+    if(refund<=0) throw new FinanceError("The return has no refund amount.",409,"POS_REFUND_MISSING");
+    const refundAccount=record.refundMethod==="cash"
+      ? await accountByCode(tx,context.organizationId,"1000")
+      : await accountByCode(tx,context.organizationId,"1010");
+    const revenue=await accountByCode(tx,context.organizationId,"4000");
+    const lines:FinanceLineInput[]=[
+      {accountId:revenue.id,debit:refund,credit:0,description:"POS sales return"},
+      {accountId:refundAccount.id,debit:0,credit:refund,description:"Customer refund"}
+    ];
+    const returnLines=await tx.select({
+      quantity:posReturnLines.quantity,restocked:posReturnLines.restocked,unitCost:posSaleLines.unitCost,
+      trackInventory:inventoryProducts.trackInventory
+    }).from(posReturnLines).innerJoin(posSaleLines,and(
+      eq(posSaleLines.organizationId,posReturnLines.organizationId),eq(posSaleLines.id,posReturnLines.saleLineId)
+    )).innerJoin(inventoryProducts,and(
+      eq(inventoryProducts.organizationId,posSaleLines.organizationId),eq(inventoryProducts.id,posSaleLines.productId)
+    )).where(and(eq(posReturnLines.organizationId,context.organizationId),eq(posReturnLines.returnId,record.id)));
+    const restockedCost=money(returnLines.filter((l:any)=>l.restocked&&l.trackInventory).reduce((sum:number,l:any)=>sum+number(l.quantity)*number(l.unitCost),0));
+    if(restockedCost>0){
+      const inventory=await accountByCode(tx,context.organizationId,"1200");
+      const cost=await accountByCode(tx,context.organizationId,"5000");
+      lines.push({accountId:inventory.id,debit:restockedCost,credit:0,description:"Returned goods restored to inventory"});
+      lines.push({accountId:cost.id,debit:0,credit:restockedCost,description:"Reverse cost of returned goods"});
+    }
+    return postIntegrationJournal(tx,context,{branchId,date:(record.decidedAt??record.createdAt).toISOString().slice(0,10),
+      description:`POS return ${record.returnNumber}`,sourceType:"pos_return",sourceId:record.id,lines});
+  });
+}
+
+export async function postPayrollToLedger(context:FinanceContext,branchId:string,runId:string,paymentAccountId:string) {
+  return db.transaction(async tx=>{
+    await requireSourceModule(tx,context.organizationId,"hr");
+    const [run]=await tx.select().from(hrPayrollRuns).where(and(
+      eq(hrPayrollRuns.id,runId),eq(hrPayrollRuns.organizationId,context.organizationId),eq(hrPayrollRuns.branchId,branchId)
+    )).for("update").limit(1);
+    if(!run) throw new FinanceError("Payroll run not found in this branch.",404,"PAYROLL_NOT_FOUND");
+    if(run.status!=="paid"||!run.paidAt) throw new FinanceError("Only paid payroll runs can be posted to Finance.",409,"PAYROLL_NOT_PAID");
+    const [existing]=await tx.select().from(financeJournals).where(and(
+      eq(financeJournals.organizationId,context.organizationId),eq(financeJournals.sourceType,"hr_payroll"),eq(financeJournals.sourceId,run.id)
+    )).limit(1);
+    if(existing) return {journal:existing,created:false};
+    const [paymentAccount]=await tx.select().from(financeAccounts).where(and(
+      eq(financeAccounts.id,paymentAccountId),eq(financeAccounts.organizationId,context.organizationId),
+      eq(financeAccounts.accountType,"asset"),eq(financeAccounts.isActive,true)
+    )).limit(1);
+    if(!paymentAccount) throw new FinanceError("Select an active asset account for the payroll payment.",400,"INVALID_PAYMENT_ACCOUNT");
+    const salary=await accountByCode(tx,context.organizationId,"6300");
+    const deductionsLiability=await accountByCode(tx,context.organizationId,"2200");
+    const gross=number(run.grossTotal),net=number(run.netTotal),deductions=money(gross-net);
+    if(gross<=0||net<=0||deductions<0||Math.abs(deductions-number(run.deductionTotal))>0.009) throw new FinanceError("Payroll totals are invalid or do not reconcile.",409,"INVALID_PAYROLL_TOTAL");
+    const [organization]=await tx.select({defaultCurrency:organizations.defaultCurrency}).from(organizations).where(eq(organizations.id,context.organizationId)).limit(1);
+    if(organization&&organization.defaultCurrency!==run.currency) throw new FinanceError("Payroll currency must match the organization accounting currency.",409,"PAYROLL_CURRENCY_MISMATCH");
+    const lines:FinanceLineInput[]=[
+      {accountId:salary.id,debit:gross,credit:0,description:"Gross payroll expense"},
+      {accountId:paymentAccount.id,debit:0,credit:net,description:"Net payroll paid"}
+    ];
+    if(deductions>0) lines.push({accountId:deductionsLiability.id,debit:0,credit:deductions,description:"Payroll deductions payable"});
+    return postIntegrationJournal(tx,context,{branchId,date:run.paidAt.toISOString().slice(0,10),
+      description:`Payroll ${run.runNumber}`,sourceType:"hr_payroll",sourceId:run.id,lines});
+  });
+}
+
+export async function postPosVoidToLedger(context:FinanceContext,branchId:string,saleId:string) {
+ return db.transaction(async tx=>{
+  await requireSourceModule(tx,context.organizationId,"pos");
+  const [sale]=await tx.select().from(posSales).where(and(
+   eq(posSales.id,saleId),eq(posSales.organizationId,context.organizationId),eq(posSales.branchId,branchId)
+  )).for("update").limit(1);
+  if(!sale||sale.status!=="voided")throw new FinanceError("A voided POS sale was not found in this branch.",404,"VOIDED_SALE_NOT_FOUND");
+  const [existing]=await tx.select().from(financeJournals).where(and(
+   eq(financeJournals.organizationId,context.organizationId),eq(financeJournals.sourceType,"pos_void"),eq(financeJournals.sourceId,sale.id)
+  )).limit(1);
+  if(existing)return {journal:existing,created:false};
+  const [original]=await tx.select().from(financeJournals).where(and(
+   eq(financeJournals.organizationId,context.organizationId),eq(financeJournals.sourceType,"pos_sale"),
+   eq(financeJournals.sourceId,sale.id),eq(financeJournals.status,"posted")
+  )).limit(1);
+  if(!original)return {journal:null,created:false,reason:"The original sale was never posted to Finance; no reversal is required."};
+  const originalLines=await tx.select().from(financeJournalLines).where(and(
+   eq(financeJournalLines.organizationId,context.organizationId),eq(financeJournalLines.journalId,original.id)
+  ));
+  const lines:FinanceLineInput[]=originalLines.map((line:any)=>({
+   accountId:line.accountId,debit:number(line.credit),credit:number(line.debit),
+   description:`Reversal: ${line.description??"original POS sale"}`
+  })).filter((line:any)=>line.debit>0||line.credit>0);
+  return postIntegrationJournal(tx,context,{branchId,date:(sale.voidedAt??new Date()).toISOString().slice(0,10),
+   description:`Void reversal ${sale.saleNumber}`,sourceType:"pos_void",sourceId:sale.id,lines});
+ });
+}
