@@ -104,6 +104,21 @@ const INITIAL_PERMISSIONS = [
   { key: "crm.quotes.manage", name: "Manage CRM quotations", description: "Create and update customer quotations." },
   { key: "crm.dashboard.read", name: "View CRM dashboard", description: "View CRM operational metrics." },
   { key: "crm.reports.read", name: "View CRM reports", description: "View lead, pipeline, task and quotation reports." },
+
+  { key: "procurement.requisitions.read", name: "View purchase requisitions", description: "View branch purchase requests." },
+  { key: "procurement.requisitions.manage", name: "Manage purchase requisitions", description: "Create, submit and cancel purchase requests." },
+  { key: "procurement.requisitions.approve", name: "Approve purchase requisitions", description: "Approve or reject purchase requests." },
+  { key: "procurement.suppliers.read", name: "View suppliers", description: "View supplier records." },
+  { key: "procurement.suppliers.manage", name: "Manage suppliers", description: "Create and update suppliers." },
+  { key: "procurement.orders.read", name: "View purchase orders", description: "View purchase orders and their status." },
+  { key: "procurement.orders.manage", name: "Manage purchase orders", description: "Create and submit purchase orders." },
+  { key: "procurement.orders.approve", name: "Approve purchase orders", description: "Approve, reject, issue and cancel purchase orders." },
+  { key: "procurement.receipts.read", name: "View goods receipts", description: "View goods received against purchase orders." },
+  { key: "procurement.receipts.manage", name: "Receive goods", description: "Record partial and complete goods receipts." },
+  { key: "procurement.returns.manage", name: "Manage supplier returns", description: "Create and submit supplier returns." },
+  { key: "procurement.returns.approve", name: "Approve supplier returns", description: "Approve, reject and complete supplier returns." },
+  { key: "procurement.dashboard.read", name: "View procurement dashboard", description: "View procurement operational metrics." },
+
 ] as const;
 
 function slugify(value: string): string {
@@ -224,6 +239,7 @@ export async function createOrganization(
       const posModule = availableModules.find((module) => module.key === "pos");
       const financeModule = availableModules.find((module) => module.key === "finance");
       const crmModule = availableModules.find((module) => module.key === "crm");
+      const procurementModule = availableModules.find((module) => module.key === "procurement");
 
       await tx
         .insert(permissions)
@@ -236,7 +252,9 @@ export async function createOrganization(
                 ? financeModule?.id ?? null
                 : permission.key.startsWith("crm.")
                   ? crmModule?.id ?? null
-                  : null,
+                  : permission.key.startsWith("procurement.")
+                    ? procurementModule?.id ?? null
+                    : null,
           ...permission,
         })))
         .onConflictDoNothing({ target: permissions.key });
