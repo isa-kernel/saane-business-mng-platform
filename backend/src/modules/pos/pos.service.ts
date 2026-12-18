@@ -4,7 +4,7 @@ import { db } from "../../db/client";
 import {
   auditLogs, inventoryProducts, inventoryStockBalances, inventoryStockMovements,
   inventoryUnits, modules, organizations, branches, users, posCashMovements, posRegisterSessions, posReturnLines, posReturns,
-  posSaleLines, posSalePayments, posSales,
+  posSaleLines, posSalePayments, posSales, posReceiptSettings,
 } from "../../db/schema";
 
 export class PosError extends Error {
@@ -254,7 +254,10 @@ export async function getSale(organizationId: string, branchId: string, saleId: 
   ]);
   const [cashier] = await db.select({ firstName: users.firstName, lastName: users.lastName, email: users.email })
     .from(users).where(eq(users.id, sale.cashierId)).limit(1);
-  return { ...sale, organization, branch, cashier, lines, payments, returns };
+  const [receiptSettings] = await db.select().from(posReceiptSettings).where(and(
+    eq(posReceiptSettings.organizationId, organizationId), eq(posReceiptSettings.branchId, branchId),
+  )).limit(1);
+  return { ...sale, organization, branch, cashier, receiptSettings: receiptSettings ?? null, lines, payments, returns };
 }
 export async function voidSale(c: PosContext, branchId: string, saleId: string, reason: string) {
   return db.transaction(async (tx) => {
@@ -264,7 +267,7 @@ export async function voidSale(c: PosContext, branchId: string, saleId: string, 
     if (!sale) throw new PosError("Sale not found.", 404, "SALE_NOT_FOUND");
     if (sale.status !== "completed") throw new PosError("Only a completed, non-returned sale can be voided.", 409, "SALE_NOT_VOIDABLE");
     const [existingReturn] = await tx.select({ id: posReturns.id }).from(posReturns).where(and(
-      eq(posReturns.organizationId, c.organizationId), eq(posReturns.saleId, saleId),
+      eq(posReturns.organizationId, c.organizationId), eq(posReturns.saleId, saleId), sql`${posReturns.status} <> 'rejected'`,
     )).limit(1);
     if (existingReturn) throw new PosError("A sale with returns cannot be voided; process a return instead.", 409, "SALE_HAS_RETURNS");
     const session = await openSession(tx, c, branchId, sale.registerSessionId, true);
@@ -326,10 +329,17 @@ export async function returnSale(c: PosContext, branchId: string, saleId: string
       refundLines.push({ lineId: line.id, productId: line.productId, quantity: item.quantity, refund, restock: item.restock });
     }
     const refundTotal = money(refundLines.reduce((sum, x) => sum + x.refund, 0));
-    if (refundTotal <= 0 || Number(sale.returnedTotal) + refundTotal > Number(sale.total)) throw new PosError("The refund exceeds the remaining sale value.", 409, "REFUND_EXCEEDS_SALE");
+    const [pendingRefunds] = await tx.select({
+      amount: sql<string>`coalesce(sum(${posReturns.refundTotal}),0)::text`,
+    }).from(posReturns).where(and(
+      eq(posReturns.organizationId, c.organizationId), eq(posReturns.saleId, saleId), eq(posReturns.status, "pending"),
+    ));
+    if (refundTotal <= 0 || Number(sale.returnedTotal) + Number(pendingRefunds.amount) + refundTotal > Number(sale.total)) {
+      throw new PosError("The refund exceeds the remaining sale value after pending return requests.", 409, "REFUND_EXCEEDS_SALE");
+    }
     const [record] = await tx.insert(posReturns).values({
       organizationId: c.organizationId, branchId, saleId, registerSessionId: session.id,
-      returnNumber: code("RET"), reason: input.reason, refundMethod: input.refundMethod,
+      returnNumber: code("RET"), status: "pending", reason: input.reason, refundMethod: input.refundMethod,
       refundReference: input.refundReference ?? null, refundTotal: refundTotal.toFixed(2), createdBy: c.userId,
     }).returning();
     for (const line of refundLines) {
@@ -342,42 +352,92 @@ export async function returnSale(c: PosContext, branchId: string, saleId: string
       await tx.update(posSaleLines).set({
         returnedQuantity: (Number(saleLine.returnedQuantity) + line.quantity).toFixed(3),
       }).where(eq(posSaleLines.id, line.lineId));
-      if (line.restock) {
-        const [product] = await tx.select({ trackInventory: inventoryProducts.trackInventory }).from(inventoryProducts).where(and(
-          eq(inventoryProducts.organizationId, c.organizationId), eq(inventoryProducts.id, line.productId),
-        )).limit(1);
-        if (product?.trackInventory) {
-          await tx.insert(inventoryStockBalances).values({
-            organizationId: c.organizationId, branchId, productId: line.productId, quantityOnHand: "0.000",
-          }).onConflictDoNothing({ target: [inventoryStockBalances.organizationId, inventoryStockBalances.branchId, inventoryStockBalances.productId] });
-          const [balance] = await tx.select().from(inventoryStockBalances).where(and(
-            eq(inventoryStockBalances.organizationId, c.organizationId), eq(inventoryStockBalances.branchId, branchId),
-            eq(inventoryStockBalances.productId, line.productId),
-          )).for("update").limit(1);
-          const before = Number(balance.quantityOnHand), after = Number((before + line.quantity).toFixed(3));
-          await tx.update(inventoryStockBalances).set({ quantityOnHand: after.toFixed(3), updatedAt: new Date() }).where(eq(inventoryStockBalances.id, balance.id));
-          await tx.insert(inventoryStockMovements).values({
-            organizationId: c.organizationId, branchId, productId: line.productId, movementType: "pos_return",
-            quantityChange: line.quantity.toFixed(3), quantityBefore: before.toFixed(3), quantityAfter: after.toFixed(3),
-            reason: `Return ${record.returnNumber}`, referenceType: "pos_return", referenceId: record.id, createdBy: c.userId,
-          });
-        }
-      }
     }
-    if (input.refundMethod === "cash") await writeCashMovement(tx, c, branchId, session.id, "cash_out", refundTotal, `Cash refund ${record.returnNumber}`, "pos_return", record.id);
-    const newReturned = money(Number(sale.returnedTotal) + refundTotal);
+    await audit(tx, c, "pos.sale.return_requested", "pos_return", record.id, {
+      returnNumber: record.returnNumber, saleId, refundTotal, refundMethod: input.refundMethod,
+      lineCount: refundLines.length,
+    }, branchId, { saleStatus: sale.status, returnedTotal: sale.returnedTotal });
+    return { return: record, status: "pending_approval", refundTotal, lines: refundLines };
+  });
+}
+
+export async function decideReturn(c: PosContext, branchId: string, returnId: string, input: {
+  decision: "approve" | "reject"; note?: string; registerSessionId?: string;
+}) {
+  return db.transaction(async (tx) => {
+    const [record] = await tx.select().from(posReturns).where(and(
+      eq(posReturns.id, returnId), eq(posReturns.organizationId, c.organizationId), eq(posReturns.branchId, branchId),
+    )).for("update").limit(1);
+    if (!record) throw new PosError("Return request not found.", 404, "RETURN_NOT_FOUND");
+    if (record.status !== "pending") throw new PosError("Only pending return requests can be decided.", 409, "RETURN_ALREADY_DECIDED");
+    if (record.createdBy === c.userId) throw new PosError("You cannot approve or reject your own return request.", 403, "RETURN_SELF_APPROVAL_BLOCKED");
+    const [sale] = await tx.select().from(posSales).where(and(
+      eq(posSales.id, record.saleId), eq(posSales.organizationId, c.organizationId), eq(posSales.branchId, branchId),
+    )).for("update").limit(1);
+    if (!sale) throw new PosError("Related sale was not found.", 404, "SALE_NOT_FOUND");
+    const lines = await tx.select().from(posReturnLines).where(and(
+      eq(posReturnLines.organizationId, c.organizationId), eq(posReturnLines.returnId, returnId),
+    ));
+    if (input.decision === "reject") {
+      for (const item of lines) {
+        const [saleLine] = await tx.select().from(posSaleLines).where(and(
+          eq(posSaleLines.organizationId, c.organizationId), eq(posSaleLines.id, item.saleLineId),
+        )).for("update").limit(1);
+        if (!saleLine || Number(saleLine.returnedQuantity) < Number(item.quantity)) {
+          throw new PosError("Reserved return quantities could not be safely released.", 409, "RETURN_RESERVATION_INVALID");
+        }
+        await tx.update(posSaleLines).set({
+          returnedQuantity: (Number(saleLine.returnedQuantity) - Number(item.quantity)).toFixed(3),
+        }).where(eq(posSaleLines.id, saleLine.id));
+      }
+      const [rejected] = await tx.update(posReturns).set({
+        status: "rejected", decidedBy: c.userId, decidedAt: new Date(), decisionNote: input.note ?? null,
+      }).where(eq(posReturns.id, returnId)).returning();
+      await audit(tx, c, "pos.return.rejected", "pos_return", returnId, { note: input.note ?? null }, branchId, { status: "pending" });
+      return { return: rejected, sale, lines };
+    }
+
+    let cashSession: any = null;
+    if (record.refundMethod === "cash") {
+      if (!input.registerSessionId) throw new PosError("An open register session is required to approve a cash refund.", 400, "CASH_REGISTER_REQUIRED");
+      cashSession = await openSession(tx, c, branchId, input.registerSessionId, true);
+    }
+    for (const item of lines) {
+      if (!item.restocked) continue;
+      const [product] = await tx.select({ trackInventory: inventoryProducts.trackInventory }).from(inventoryProducts).where(and(
+        eq(inventoryProducts.organizationId, c.organizationId), eq(inventoryProducts.id, item.productId),
+      )).limit(1);
+      if (!product?.trackInventory) continue;
+      await tx.insert(inventoryStockBalances).values({
+        organizationId: c.organizationId, branchId, productId: item.productId, quantityOnHand: "0.000",
+      }).onConflictDoNothing({ target: [inventoryStockBalances.organizationId, inventoryStockBalances.branchId, inventoryStockBalances.productId] });
+      const [balance] = await tx.select().from(inventoryStockBalances).where(and(
+        eq(inventoryStockBalances.organizationId, c.organizationId), eq(inventoryStockBalances.branchId, branchId),
+        eq(inventoryStockBalances.productId, item.productId),
+      )).for("update").limit(1);
+      const before = Number(balance.quantityOnHand), qty = Number(item.quantity), after = Number((before + qty).toFixed(3));
+      await tx.update(inventoryStockBalances).set({ quantityOnHand: after.toFixed(3), updatedAt: new Date() }).where(eq(inventoryStockBalances.id, balance.id));
+      await tx.insert(inventoryStockMovements).values({
+        organizationId: c.organizationId, branchId, productId: item.productId, movementType: "pos_return",
+        quantityChange: qty.toFixed(3), quantityBefore: before.toFixed(3), quantityAfter: after.toFixed(3),
+        reason: `Approved return ${record.returnNumber}`, referenceType: "pos_return", referenceId: record.id, createdBy: c.userId,
+      });
+    }
+    if (cashSession) await writeCashMovement(tx, c, branchId, cashSession.id, "cash_out", Number(record.refundTotal), `Approved cash refund ${record.returnNumber}`, "pos_return", record.id);
+    const newReturned = money(Number(sale.returnedTotal) + Number(record.refundTotal));
     const [updatedSale] = await tx.update(posSales).set({
       returnedTotal: newReturned.toFixed(2),
       status: newReturned >= Number(sale.total) ? "returned" : "partially_returned",
     }).where(eq(posSales.id, sale.id)).returning();
-    await audit(tx, c, "pos.sale.returned", "pos_return", record.id, {
-      returnNumber: record.returnNumber, saleId, refundTotal, refundMethod: input.refundMethod,
-      lineCount: refundLines.length, restockedLines: refundLines.filter((x) => x.restock).length,
-    }, branchId, { saleStatus: sale.status, returnedTotal: sale.returnedTotal });
-    return { return: record, sale: updatedSale, lines: refundLines };
+    const [approved] = await tx.update(posReturns).set({
+      status: "completed", decidedBy: c.userId, decidedAt: new Date(), decisionNote: input.note ?? null,
+    }).where(eq(posReturns.id, returnId)).returning();
+    await audit(tx, c, "pos.return.approved", "pos_return", returnId, {
+      refundTotal: record.refundTotal, refundMethod: record.refundMethod, note: input.note ?? null,
+    }, branchId, { status: "pending" });
+    return { return: approved, sale: updatedSale, lines };
   });
 }
-
 
 export interface PosReportFilters { from?: string; to?: string; }
 function reportDateFilters(organizationId: string, branchId: string, q: PosReportFilters) {
@@ -419,7 +479,7 @@ export async function getPaymentReconciliation(organizationId: string, branchId:
     card: sql<string>`coalesce(sum(${posReturns.refundTotal}) filter (where ${posReturns.refundMethod} = 'card'),0)::text`,
     other: sql<string>`coalesce(sum(${posReturns.refundTotal}) filter (where ${posReturns.refundMethod} = 'other'),0)::text`,
   }).from(posReturns).where(and(
-    eq(posReturns.organizationId, organizationId), eq(posReturns.branchId, branchId),
+    eq(posReturns.organizationId, organizationId), eq(posReturns.branchId, branchId), eq(posReturns.status, "completed"),
     ...(q.from ? [gte(posReturns.createdAt, new Date(q.from))] : []),
     ...(q.to ? [lte(posReturns.createdAt, new Date(q.to))] : []),
   ));
@@ -474,4 +534,37 @@ export async function listReturns(organizationId: string, branchId: string, q: {
     db.select({ total: sql<number>`count(*)::int` }).from(posReturns).where(and(...filters)),
   ]);
   return { items, pagination: { page: q.page, limit: q.limit, total: count[0]?.total ?? 0 } };
+}
+
+
+export async function getReceiptSettings(organizationId: string, branchId: string) {
+  await assertBranch(db, organizationId, branchId);
+  const [settings] = await db.select().from(posReceiptSettings).where(and(
+    eq(posReceiptSettings.organizationId, organizationId), eq(posReceiptSettings.branchId, branchId),
+  )).limit(1);
+  return settings ?? null;
+}
+export async function saveReceiptSettings(c: PosContext, branchId: string, input: {
+  displayName?: string | null; address?: string | null; phone?: string | null; email?: string | null;
+  website?: string | null; logoUrl?: string | null; footer?: string | null; showTaxBreakdown: boolean;
+}) {
+  return db.transaction(async (tx) => {
+    await assertBranch(tx, c.organizationId, branchId);
+    const [existing] = await tx.select().from(posReceiptSettings).where(and(
+      eq(posReceiptSettings.organizationId, c.organizationId), eq(posReceiptSettings.branchId, branchId),
+    )).for("update").limit(1);
+    const values = {
+      displayName: input.displayName ?? null, address: input.address ?? null, phone: input.phone ?? null,
+      email: input.email ?? null, website: input.website ?? null, logoUrl: input.logoUrl ?? null,
+      footer: input.footer ?? null, showTaxBreakdown: input.showTaxBreakdown,
+      updatedBy: c.userId, updatedAt: new Date(),
+    };
+    const [saved] = existing
+      ? await tx.update(posReceiptSettings).set(values).where(eq(posReceiptSettings.id, existing.id)).returning()
+      : await tx.insert(posReceiptSettings).values({
+          organizationId: c.organizationId, branchId, ...values,
+        }).returning();
+    await audit(tx, c, "pos.receipt_settings.updated", "pos_receipt_settings", saved.id, values, branchId, existing ?? undefined);
+    return saved;
+  });
 }

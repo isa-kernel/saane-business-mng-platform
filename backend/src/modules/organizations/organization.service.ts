@@ -62,8 +62,10 @@ const INITIAL_PERMISSIONS = [
   { key: "pos.sales.void", name: "Void POS sales", description: "Void eligible cash-only sales." },
   { key: "pos.cash.manage", name: "Manage POS cash movements", description: "Record register cash-in and cash-out movements." },
   { key: "pos.returns.manage", name: "Process POS returns", description: "Process partial and full sale returns." },
+  { key: "pos.returns.approve", name: "Approve POS returns", description: "Approve or reject pending POS return requests." },
   { key: "pos.returns.read", name: "View POS returns", description: "View return and refund history." },
   { key: "pos.receipts.read", name: "View POS receipts", description: "View complete printable receipt data." },
+  { key: "pos.receipts.manage", name: "Manage POS receipt settings", description: "Configure branch receipt branding and details." },
   { key: "pos.reports.read", name: "View POS reports", description: "View sales and cashier reports." },
   { key: "pos.reconciliation.read", name: "View payment reconciliation", description: "View POS payment and refund totals by method." },
 ] as const;

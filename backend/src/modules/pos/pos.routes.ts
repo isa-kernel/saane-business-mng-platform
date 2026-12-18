@@ -7,7 +7,7 @@ import {
   cashMovementHandler, checkoutHandler, closeRegisterHandler, currentRegisterHandler,
   getSaleHandler, listSalesHandler, openRegisterHandler, returnSaleHandler,
   searchProductsHandler, voidSaleHandler, salesReportHandler, paymentReconciliationHandler,
-  cashierReportHandler, listReturnsHandler, receiptHandler,
+  cashierReportHandler, listReturnsHandler, receiptHandler, decideReturnHandler, receiptSettingsHandler, updateReceiptSettingsHandler,
 } from "./pos.controller";
 
 export const posRouter = Router();
@@ -31,3 +31,7 @@ posRouter.get("/branches/:branchId/reports/cashiers", requireInventoryPermission
 posRouter.get("/branches/:branchId/reconciliation/payments", requireInventoryPermission("pos.reconciliation.read"), paymentReconciliationHandler);
 posRouter.get("/branches/:branchId/returns", requireInventoryPermission("pos.returns.read"), listReturnsHandler);
 posRouter.get("/branches/:branchId/sales/:saleId/receipt", requireInventoryPermission("pos.receipts.read"), receiptHandler);
+
+posRouter.post("/branches/:branchId/returns/:returnId/decision", requireInventoryPermission("pos.returns.approve"), decideReturnHandler);
+posRouter.get("/branches/:branchId/receipt-settings", requireInventoryPermission("pos.receipts.read"), receiptSettingsHandler);
+posRouter.put("/branches/:branchId/receipt-settings", requireInventoryPermission("pos.receipts.manage"), updateReceiptSettingsHandler);

@@ -71,3 +71,19 @@ export const returnListSchema = reportFilterSchema.extend({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
+
+export const decideReturnSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  note: z.string().trim().max(500).optional(),
+  registerSessionId: uuid.optional(),
+});
+export const receiptSettingsSchema = z.object({
+  displayName: z.string().trim().max(180).nullable().optional(),
+  address: z.string().trim().max(500).nullable().optional(),
+  phone: z.string().trim().max(40).nullable().optional(),
+  email: z.string().trim().email().max(255).nullable().optional(),
+  website: z.string().trim().max(255).nullable().optional(),
+  logoUrl: z.string().trim().url().max(1000).refine((v) => /^https?:\/\//i.test(v), "Logo URL must use HTTP or HTTPS.").nullable().optional(),
+  footer: z.string().trim().max(2000).nullable().optional(),
+  showTaxBreakdown: z.boolean().default(true),
+});

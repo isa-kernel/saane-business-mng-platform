@@ -1,12 +1,12 @@
 import type { Request, Response } from "express";
 import {
   cashMovementSchema, checkoutSchema, closeRegisterSchema, openRegisterSchema,
-  productSearchSchema, returnSaleSchema, saleListSchema, voidSaleSchema, reportFilterSchema, returnListSchema,
+  productSearchSchema, returnSaleSchema, saleListSchema, voidSaleSchema, reportFilterSchema, returnListSchema, decideReturnSchema, receiptSettingsSchema,
 } from "./pos.schemas";
 import {
   closeRegister, checkout, createCashMovement, getCurrentRegister, getSale,
   listSales, openRegister, PosError, returnSale, searchProducts, voidSale,
-  getSalesReport, getPaymentReconciliation, getCashierReport, listReturns,
+  getSalesReport, getPaymentReconciliation, getCashierReport, listReturns, decideReturn, getReceiptSettings, saveReceiptSettings,
 } from "./pos.service";
 
 function context(req: Request) {
@@ -103,4 +103,19 @@ export async function listReturnsHandler(req: Request, res: Response) {
 export async function receiptHandler(req: Request, res: Response) {
   const c = context(req), branchId = id(req, res, "branchId"), saleId = id(req, res, "saleId"); if (!c || !branchId || !saleId) return;
   try { res.json({ success: true, data: { receipt: await getSale(c.organizationId, branchId, saleId) } }); } catch (e) { fail(res, e); }
+}
+
+export async function decideReturnHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"), returnId = id(req, res, "returnId"); if (!c || !branchId || !returnId) return;
+  const p = decideReturnSchema.safeParse(req.body); if (!p.success) return validation(res, "Provide a valid return decision.", p.error.issues);
+  try { res.json({ success: true, data: await decideReturn(c, branchId, returnId, p.data) }); } catch (e) { fail(res, e); }
+}
+export async function receiptSettingsHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
+  try { res.json({ success: true, data: { settings: await getReceiptSettings(c.organizationId, branchId) } }); } catch (e) { fail(res, e); }
+}
+export async function updateReceiptSettingsHandler(req: Request, res: Response) {
+  const c = context(req), branchId = id(req, res, "branchId"); if (!c || !branchId) return;
+  const p = receiptSettingsSchema.safeParse(req.body); if (!p.success) return validation(res, "Provide valid receipt settings.", p.error.issues);
+  try { res.json({ success: true, data: { settings: await saveReceiptSettings(c, branchId, p.data) } }); } catch (e) { fail(res, e); }
 }

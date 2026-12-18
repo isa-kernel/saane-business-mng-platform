@@ -12,7 +12,9 @@ CROSS JOIN (VALUES
   ('pos.cash.manage', 'Manage POS cash movements', 'Record register cash-in and cash-out movements.'),
   ('pos.returns.manage', 'Process POS returns', 'Process partial and full sale returns.'),
   ('pos.returns.read', 'View POS returns', 'View return and refund history.'),
+  ('pos.returns.approve', 'Approve POS returns', 'Approve or reject pending POS return requests.'),
   ('pos.receipts.read', 'View POS receipts', 'View complete printable receipt data.'),
+  ('pos.receipts.manage', 'Manage POS receipt settings', 'Configure branch receipt branding and details.'),
   ('pos.reports.read', 'View POS reports', 'View sales and cashier reports.'),
   ('pos.reconciliation.read', 'View payment reconciliation', 'View POS payment and refund totals by method.')
 ) AS p(key, name, description)

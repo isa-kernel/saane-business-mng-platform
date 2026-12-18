@@ -143,6 +143,9 @@ export const posReturns = pgTable("pos_returns", {
   refundReference: varchar("refund_reference", { length: 160 }),
   refundTotal: numeric("refund_total", { precision: 14, scale: 2 }).notNull(),
   createdBy: uuid("created_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "restrict" }),
+  decidedAt: timestamp("decided_at", { withTimezone: true, mode: "date" }),
+  decisionNote: varchar("decision_note", { length: 500 }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
 }, (t) => [
   foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "pos_returns_branch_fk" }).onDelete("restrict"),
@@ -151,6 +154,7 @@ export const posReturns = pgTable("pos_returns", {
   uniqueIndex("pos_returns_org_number_unique").on(t.organizationId, t.returnNumber),
   uniqueIndex("pos_returns_org_id_unique").on(t.organizationId, t.id),
   check("pos_returns_refund_method_check", sql`${t.refundMethod} in ('cash','mpesa','card','other')`),
+  check("pos_returns_status_check", sql`${t.status} in ('pending','completed','rejected')`),
   check("pos_returns_refund_positive", sql`${t.refundTotal} > 0`),
   index("pos_returns_sale_idx").on(t.organizationId, t.saleId),
 ]);
