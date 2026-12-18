@@ -3,9 +3,9 @@ import { and, asc, desc, eq, gte, ilike, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "../../db/client";
 import {
-  auditLogs, branches, modules, inventoryProducts, inventoryStockBalances, inventoryStockMovements,
+  auditLogs, branches, organizations, modules, inventoryProducts, inventoryStockBalances, inventoryStockMovements,
   procurementSuppliers, procurementRequisitions, procurementRequisitionLines, procurementPurchaseOrders, procurementPurchaseOrderLines,
-  procurementReceipts, procurementReceiptLines, procurementSupplierReturns, procurementSupplierReturnLines,
+  procurementReceipts, procurementReceiptLines, procurementSupplierReturns, procurementSupplierReturnLines, procurementBillMatches, financeBills, organizationModules,
 } from "../../db/schema";
 
 export class ProcurementError extends Error {
@@ -260,4 +260,59 @@ export async function dashboard(org: string, branch: string) {
     db.select({ count: sql<number>`count(*)::int` }).from(procurementSuppliers).where(and(eq(procurementSuppliers.organizationId, org), eq(procurementSuppliers.status, "active")))
   ]);
   return { purchaseOrders: orders, goodsReceipts: receipts[0]?.count ?? 0, supplierReturns: returns, activeSuppliers: suppliers[0]?.count ?? 0 };
+}
+
+
+/** Match an issued Finance bill to a received Procurement purchase order.
+ * This does not create/pay/post a bill; Finance remains the payable ledger.
+ */
+export async function matchFinanceBill(c: ProcurementContext, branch: string, orderId: string, input: { financeBillId: string; supplierInvoiceReference: string }) {
+  return db.transaction(async tx => {
+    const [financeEnabled] = await tx.select({ id: organizationModules.id }).from(organizationModules)
+      .innerJoin(modules, eq(modules.id, organizationModules.moduleId))
+      .where(and(eq(organizationModules.organizationId, c.organizationId), eq(modules.key, "finance"), eq(organizationModules.status, "enabled"))).limit(1);
+    if (!financeEnabled) throw new ProcurementError("Finance must be enabled for this organization before supplier bills can be matched.", 403, "FINANCE_MODULE_DISABLED");
+    const [order] = await tx.select().from(procurementPurchaseOrders).where(and(eq(procurementPurchaseOrders.id, orderId), eq(procurementPurchaseOrders.organizationId, c.organizationId), eq(procurementPurchaseOrders.branchId, branch))).limit(1).for("update");
+    if (!order) throw new ProcurementError("Purchase order not found.", 404, "PURCHASE_ORDER_NOT_FOUND");
+    if (!(["partially_received", "received"] as string[]).includes(order.status)) throw new ProcurementError("Only purchase orders with received goods can be matched to a supplier bill.", 409, "ORDER_NOT_RECEIVED");
+    const [organization] = await tx.select({ defaultCurrency: organizations.defaultCurrency }).from(organizations).where(eq(organizations.id, c.organizationId)).limit(1);
+    if (organization && order.currency !== organization.defaultCurrency) throw new ProcurementError("Purchase order currency must match the organization accounting currency before it can be matched to a Finance bill.", 409, "PURCHASE_ORDER_CURRENCY_MISMATCH");
+    const [bill] = await tx.select().from(financeBills).where(and(eq(financeBills.id, input.financeBillId), eq(financeBills.organizationId, c.organizationId), eq(financeBills.branchId, branch))).limit(1).for("update");
+    if (!bill) throw new ProcurementError("Finance supplier bill not found in this organization and branch.", 404, "FINANCE_BILL_NOT_FOUND");
+    if (!["issued", "partially_paid", "paid"].includes(bill.status)) throw new ProcurementError("Only issued Finance bills can be matched.", 409, "BILL_NOT_ISSUED");
+    const [supplier] = await tx.select({ name: procurementSuppliers.name, id: procurementSuppliers.id }).from(procurementSuppliers).where(and(eq(procurementSuppliers.id, order.supplierId), eq(procurementSuppliers.organizationId, c.organizationId))).limit(1);
+    if (!supplier || supplier.name.trim().toLocaleLowerCase() !== bill.supplierName.trim().toLocaleLowerCase()) throw new ProcurementError("The Finance bill supplier name does not match the purchase order supplier.", 409, "SUPPLIER_MISMATCH");
+    const reference = input.supplierInvoiceReference.trim();
+    if (bill.supplierReference && bill.supplierReference.trim().toLocaleLowerCase() !== reference.toLocaleLowerCase()) throw new ProcurementError("Supplier invoice reference does not match the reference recorded on the Finance bill.", 409, "SUPPLIER_REFERENCE_MISMATCH");
+    if (Number(bill.amount) <= 0 || Number(bill.amount) > Number(order.total) + 0.009) throw new ProcurementError("The Finance bill amount exceeds the purchase order total or is invalid.", 409, "BILL_AMOUNT_EXCEEDS_ORDER");
+    const [existing] = await tx.select().from(procurementBillMatches).where(and(eq(procurementBillMatches.organizationId, c.organizationId), eq(procurementBillMatches.financeBillId, bill.id))).limit(1);
+    if (existing) throw new ProcurementError("This Finance bill has already been matched to a purchase order.", 409, "BILL_ALREADY_MATCHED");
+    const current = await tx.select({ amount: procurementBillMatches.matchedAmount }).from(procurementBillMatches).where(and(eq(procurementBillMatches.organizationId, c.organizationId), eq(procurementBillMatches.purchaseOrderId, orderId)));
+    const alreadyMatched = current.reduce((sum, row) => sum + n(row.amount), 0);
+    const nextTotal = money(alreadyMatched + n(bill.amount));
+    const [received] = await tx.select({ value: sql<string>`coalesce(sum(${procurementPurchaseOrderLines.lineTotal} * ${procurementReceiptLines.quantityReceived} / ${procurementPurchaseOrderLines.quantity}), 0)` })
+      .from(procurementReceiptLines)
+      .innerJoin(procurementReceipts, and(eq(procurementReceipts.organizationId, procurementReceiptLines.organizationId), eq(procurementReceipts.id, procurementReceiptLines.receiptId)))
+      .innerJoin(procurementPurchaseOrderLines, and(eq(procurementPurchaseOrderLines.organizationId, procurementReceiptLines.organizationId), eq(procurementPurchaseOrderLines.id, procurementReceiptLines.purchaseOrderLineId)))
+      .where(and(eq(procurementReceiptLines.organizationId, c.organizationId), eq(procurementReceipts.purchaseOrderId, orderId)));
+    const receivedValue = n(received?.value);
+    if (nextTotal > receivedValue + 0.009) throw new ProcurementError("Matched supplier bills would exceed the value of goods received against this purchase order.", 409, "RECEIVED_VALUE_EXCEEDED");
+    const [match] = await tx.insert(procurementBillMatches).values({ organizationId: c.organizationId, branchId: branch, purchaseOrderId: orderId, financeBillId: bill.id, supplierInvoiceReference: reference, matchedAmount: n(bill.amount).toFixed(2), matchedBy: c.userId }).returning();
+    await audit(tx, c, "procurement.finance_bill.matched", "procurement_bill_match", match.id, { purchaseOrderId: orderId, financeBillId: bill.id, amount: match.matchedAmount, matchedTotal: nextTotal }, branch);
+    return { match, purchaseOrderTotal: order.total, receivedValue: receivedValue.toFixed(2), matchedTotal: nextTotal.toFixed(2), remainingReceivedValue: money(receivedValue - nextTotal).toFixed(2), reconciliationStatus: Math.abs(receivedValue - nextTotal) <= 0.009 ? "matched" : "partially_matched" };
+  });
+}
+
+export async function listFinanceBillMatches(org: string, branch: string, orderId: string) {
+  const [order] = await db.select({ id: procurementPurchaseOrders.id, total: procurementPurchaseOrders.total, orderNumber: procurementPurchaseOrders.orderNumber }).from(procurementPurchaseOrders).where(and(eq(procurementPurchaseOrders.id, orderId), eq(procurementPurchaseOrders.organizationId, org), eq(procurementPurchaseOrders.branchId, branch))).limit(1);
+  if (!order) throw new ProcurementError("Purchase order not found.", 404, "PURCHASE_ORDER_NOT_FOUND");
+  const rows = await db.select({ match: procurementBillMatches, billNumber: financeBills.billNumber, supplierName: financeBills.supplierName, billAmount: financeBills.amount, billStatus: financeBills.status, billDate: financeBills.billDate }).from(procurementBillMatches).innerJoin(financeBills, and(eq(financeBills.organizationId, procurementBillMatches.organizationId), eq(financeBills.id, procurementBillMatches.financeBillId))).where(and(eq(procurementBillMatches.organizationId, org), eq(procurementBillMatches.branchId, branch), eq(procurementBillMatches.purchaseOrderId, orderId))).orderBy(asc(procurementBillMatches.matchedAt));
+  const matchedTotal = money(rows.reduce((sum, row) => sum + n(row.match.matchedAmount), 0));
+  const [received] = await db.select({ value: sql<string>`coalesce(sum(${procurementPurchaseOrderLines.lineTotal} * ${procurementReceiptLines.quantityReceived} / ${procurementPurchaseOrderLines.quantity}), 0)` })
+    .from(procurementReceiptLines)
+    .innerJoin(procurementReceipts, and(eq(procurementReceipts.organizationId, procurementReceiptLines.organizationId), eq(procurementReceipts.id, procurementReceiptLines.receiptId)))
+    .innerJoin(procurementPurchaseOrderLines, and(eq(procurementPurchaseOrderLines.organizationId, procurementReceiptLines.organizationId), eq(procurementPurchaseOrderLines.id, procurementReceiptLines.purchaseOrderLineId)))
+    .where(and(eq(procurementReceiptLines.organizationId, org), eq(procurementReceipts.purchaseOrderId, orderId)));
+  const receivedValue = n(received?.value);
+  return { purchaseOrder: order, items: rows, receivedValue: receivedValue.toFixed(2), matchedTotal: matchedTotal.toFixed(2), remainingReceivedValue: money(receivedValue - matchedTotal).toFixed(2), reconciliationStatus: Math.abs(receivedValue - matchedTotal) <= 0.009 ? "matched" : matchedTotal > 0 ? "partially_matched" : "unmatched" };
 }

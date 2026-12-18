@@ -57,3 +57,9 @@ export async function postPosVoidIntegrationHandler(req:Request,res:Response){
  const c=context(req),branchId=id(req,res,"branchId"),saleId=id(req,res,"saleId");if(!c||!branchId||!saleId)return;
  try{res.status(200).json({success:true,data:await service.postPosVoidToLedger(c,branchId,saleId)});}catch(e){fail(res,e);}
 }
+
+
+export async function consolidatedReportHandler(req:Request,res:Response){
+ const c=context(req);if(!c)return;const f=filters(req);
+ try{const report=await service.consolidatedBusinessReport(c.organizationId,branch(req),f.from,f.to);res.json({success:true,data:{report}});}catch(e){fail(res,e);}
+}

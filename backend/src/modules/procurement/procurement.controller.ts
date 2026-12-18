@@ -1,5 +1,6 @@
 
 import type { Request, Response } from "express";
+import { z } from "zod";
 import * as s from "./procurement.schemas";
 import * as service from "./procurement.service";
 
@@ -190,4 +191,18 @@ export function dashboard(req: Request, res: Response) {
   const c = context(req), branch = id(req, res, "branchId");
   if (!c || !branch) return;
   run(res, () => service.dashboard(c.organizationId, branch));
+}
+
+
+export function matchFinanceBill(req: Request, res: Response) {
+  const c = context(req), branch = id(req, res, "branchId"), order = id(req, res, "orderId");
+  if (!c || !branch || !order) return;
+  const p = parse(res, z.object({ financeBillId: z.string().uuid(), supplierInvoiceReference: z.string().trim().min(1).max(160) }), req.body);
+  if (p) run(res, () => service.matchFinanceBill(c, branch, order, p), 201);
+}
+
+export function financeBillMatches(req: Request, res: Response) {
+  const c = context(req), branch = id(req, res, "branchId"), order = id(req, res, "orderId");
+  if (!c || !branch || !order) return;
+  run(res, () => service.listFinanceBillMatches(c.organizationId, branch, order));
 }

@@ -33,6 +33,7 @@ financeRouter.get("/branches/:branchId/bank-accounts",requireInventoryBranchAcce
 financeRouter.post("/branches/:branchId/bank-accounts/:bankAccountId/transactions",requireInventoryBranchAccess,requireInventoryPermission("finance.banking.manage"),c.createBankTransactionHandler);
 financeRouter.get("/branches/:branchId/bank-accounts/:bankAccountId/transactions",requireInventoryBranchAccess,requireInventoryPermission("finance.banking.read"),c.bankTransactionsHandler);
 financeRouter.post("/branches/:branchId/bank-accounts/:bankAccountId/transactions/:transactionId/reconcile",requireInventoryBranchAccess,requireInventoryPermission("finance.reconciliation.manage"),c.reconcileBankTransactionHandler);
+financeRouter.get("/branches/:branchId/reports/consolidated",requireInventoryBranchAccess,requireInventoryPermission("finance.reports.read"),c.consolidatedReportHandler);
 financeRouter.get("/branches/:branchId/reports/:report",requireInventoryBranchAccess,requireInventoryPermission("finance.reports.read"),c.reportsHandler);
 financeRouter.get("/branches/:branchId/accounts/:accountId/ledger",requireInventoryBranchAccess,requireInventoryPermission("finance.reports.read"),c.ledgerHandler);
 financeRouter.get("/branches/:branchId/dashboard",requireInventoryBranchAccess,requireInventoryPermission("finance.dashboard.read"),c.dashboardHandler);
@@ -43,3 +44,4 @@ financeRouter.post("/branches/:branchId/integrations/pos-returns/:returnId/post"
 financeRouter.post("/branches/:branchId/integrations/payroll/:runId/post",requireInventoryBranchAccess,requireInventoryPermission("finance.journals.manage"),c.postPayrollIntegrationHandler);
 
 financeRouter.post("/branches/:branchId/integrations/pos-voids/:saleId/post",requireInventoryBranchAccess,requireInventoryPermission("finance.journals.manage"),c.postPosVoidIntegrationHandler);
+

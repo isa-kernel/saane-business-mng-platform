@@ -37,3 +37,6 @@ procurementRouter.post("/branches/:branchId/supplier-returns/:returnId/approve",
 procurementRouter.post("/branches/:branchId/supplier-returns/:returnId/reject",requireInventoryPermission("procurement.returns.approve"),c.returnAction);
 procurementRouter.post("/branches/:branchId/supplier-returns/:returnId/complete",requireInventoryPermission("procurement.returns.approve"),c.returnAction);
 procurementRouter.post("/branches/:branchId/supplier-returns/:returnId/cancel",requireInventoryPermission("procurement.returns.manage"),c.returnAction);
+
+procurementRouter.post("/branches/:branchId/purchase-orders/:orderId/finance-bill-matches",requireInventoryPermission("procurement.orders.manage"),c.matchFinanceBill);
+procurementRouter.get("/branches/:branchId/purchase-orders/:orderId/finance-bill-matches",requireInventoryPermission("procurement.orders.read"),c.financeBillMatches);

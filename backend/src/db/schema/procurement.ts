@@ -3,6 +3,7 @@ import { pgTable, uuid, varchar, text, numeric, date, timestamp, index, uniqueIn
 import { organizations, branches } from "./organizations";
 import { users } from "./users";
 import { inventoryProducts } from "./inventory";
+import { financeBills } from "./finance";
 
 export const procurementRequisitions = pgTable("procurement_requisitions", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -180,4 +181,26 @@ export const procurementSupplierReturnLines = pgTable("procurement_supplier_retu
   foreignKey({ columns: [t.organizationId, t.returnId], foreignColumns: [procurementSupplierReturns.organizationId, procurementSupplierReturns.id], name: "procurement_supplier_return_lines_return_fk" }).onDelete("cascade"),
   foreignKey({ columns: [t.organizationId, t.productId], foreignColumns: [inventoryProducts.organizationId, inventoryProducts.id], name: "procurement_supplier_return_lines_product_fk" }).onDelete("restrict"),
   check("procurement_supplier_return_lines_qty_check", sql`${t.quantity} > 0 and ${t.unitCost} >= 0`),
+]);
+
+
+// Links a Finance supplier bill to its originating Procurement purchase order.
+// Finance remains the source of truth for payable balances; this table is reconciliation metadata only.
+export const procurementBillMatches = pgTable("procurement_bill_matches", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  branchId: uuid("branch_id").notNull(),
+  purchaseOrderId: uuid("purchase_order_id").notNull(),
+  financeBillId: uuid("finance_bill_id").notNull(),
+  supplierInvoiceReference: varchar("supplier_invoice_reference", { length: 160 }).notNull(),
+  matchedAmount: numeric("matched_amount", { precision: 16, scale: 2 }).notNull(),
+  matchedBy: uuid("matched_by").notNull().references(() => users.id, { onDelete: "restrict" }),
+  matchedAt: timestamp("matched_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "procurement_bill_matches_branch_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.purchaseOrderId], foreignColumns: [procurementPurchaseOrders.organizationId, procurementPurchaseOrders.id], name: "procurement_bill_matches_order_fk" }).onDelete("restrict"),
+  foreignKey({ columns: [t.organizationId, t.financeBillId], foreignColumns: [financeBills.organizationId, financeBills.id], name: "procurement_bill_matches_finance_bill_fk" }).onDelete("restrict"),
+  uniqueIndex("procurement_bill_matches_org_bill_unique").on(t.organizationId, t.financeBillId),
+  check("procurement_bill_matches_amount_check", sql`${t.matchedAmount} > 0`),
+  index("procurement_bill_matches_order_idx").on(t.organizationId, t.purchaseOrderId),
 ]);
