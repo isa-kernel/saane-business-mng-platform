@@ -68,6 +68,22 @@ const INITIAL_PERMISSIONS = [
   { key: "pos.receipts.manage", name: "Manage POS receipt settings", description: "Configure branch receipt branding and details." },
   { key: "pos.reports.read", name: "View POS reports", description: "View sales and cashier reports." },
   { key: "pos.reconciliation.read", name: "View payment reconciliation", description: "View POS payment and refund totals by method." },
+  { key: "finance.accounts.read", name: "View chart of accounts", description: "View the organization chart of accounts." },
+  { key: "finance.accounts.manage", name: "Manage chart of accounts", description: "Create and update financial accounts." },
+  { key: "finance.periods.manage", name: "Manage financial periods", description: "Create and close financial periods." },
+  { key: "finance.journals.read", name: "View journals", description: "View journal entries and ledger details." },
+  { key: "finance.journals.manage", name: "Manage journals", description: "Create and post balanced journal entries." },
+  { key: "finance.bills.read", name: "View supplier bills", description: "View accounts payable and supplier bills." },
+  { key: "finance.bills.manage", name: "Manage supplier bills", description: "Create, issue and pay supplier bills." },
+  { key: "finance.invoices.read", name: "View invoices", description: "View customer invoices and receivables." },
+  { key: "finance.invoices.manage", name: "Manage invoices", description: "Create, issue and record customer invoice payments." },
+  { key: "finance.expenses.read", name: "View expenses", description: "View recorded organization expenses." },
+  { key: "finance.expenses.manage", name: "Manage expenses", description: "Record organization expenses." },
+  { key: "finance.banking.read", name: "View bank accounts", description: "View bank accounts and transactions." },
+  { key: "finance.banking.manage", name: "Manage bank accounts", description: "Manage bank accounts and record bank transactions." },
+  { key: "finance.reconciliation.manage", name: "Reconcile bank transactions", description: "Mark and manage bank statement reconciliation." },
+  { key: "finance.reports.read", name: "View financial reports", description: "View trial balance, general ledger and financial statements." },
+  { key: "finance.dashboard.read", name: "View finance dashboard", description: "View financial overview and outstanding balances." },
 ] as const;
 
 function slugify(value: string): string {
@@ -186,6 +202,7 @@ export async function createOrganization(
 
       const inventoryModule = availableModules.find((module) => module.key === "inventory");
       const posModule = availableModules.find((module) => module.key === "pos");
+      const financeModule = availableModules.find((module) => module.key === "finance");
 
       await tx
         .insert(permissions)
@@ -194,7 +211,9 @@ export async function createOrganization(
             ? inventoryModule?.id ?? null
             : permission.key.startsWith("pos.")
               ? posModule?.id ?? null
-              : null,
+              : permission.key.startsWith("finance.")
+                ? financeModule?.id ?? null
+                : null,
           ...permission,
         })))
         .onConflictDoNothing({ target: permissions.key });

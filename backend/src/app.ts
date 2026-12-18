@@ -12,6 +12,7 @@ import { organizationAdminRouter } from "./modules/organization-admin/organizati
 import { platformRouter } from "./modules/platform/platform.routes";
 import { inventoryRouter } from "./modules/inventory/inventory.routes";
 import { posRouter } from "./modules/pos/pos.routes";
+import { financeRouter } from "./modules/finance/finance.routes";
 
 const app = express();
 
@@ -33,6 +34,7 @@ app.use("/api/organization-admin", organizationAdminRouter);
 app.use("/api/platform", platformRouter);
 app.use("/api/inventory", inventoryRouter);
 app.use("/api/pos", posRouter);
+app.use("/api/finance", financeRouter);
 
 const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
   console.error("Unhandled API error:", error);

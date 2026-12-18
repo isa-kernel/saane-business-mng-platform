@@ -14,3 +14,5 @@ export * from "./inventory-transfers";
 export * from "./inventory-branch-reorder";
 export * from "./pos";
 export * from "./pos-advanced";
+
+export * from "./finance";
