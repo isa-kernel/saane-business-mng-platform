@@ -119,6 +119,24 @@ const INITIAL_PERMISSIONS = [
   { key: "procurement.returns.approve", name: "Approve supplier returns", description: "Approve, reject and complete supplier returns." },
   { key: "procurement.dashboard.read", name: "View procurement dashboard", description: "View procurement operational metrics." },
 
+
+  { key: "hr.departments.read", name: "View HR departments", description: "View organization departments." },
+  { key: "hr.departments.manage", name: "Manage HR departments", description: "Create and update departments." },
+  { key: "hr.employees.read", name: "View employees", description: "View employee records." },
+  { key: "hr.employees.manage", name: "Manage employees", description: "Create, update and manage employee records." },
+  { key: "hr.contracts.manage", name: "Manage employment contracts", description: "Create and manage employee contracts." },
+  { key: "hr.paycomponents.manage", name: "Manage payroll components", description: "Configure earnings and deductions." },
+  { key: "hr.attendance.read", name: "View attendance", description: "View attendance and time records." },
+  { key: "hr.attendance.manage", name: "Manage attendance", description: "Record and correct employee attendance." },
+  { key: "hr.shifts.manage", name: "Manage shifts", description: "Create shifts and assign employees." },
+  { key: "hr.leave.read", name: "View leave", description: "View leave requests and balances." },
+  { key: "hr.leave.manage", name: "Manage leave", description: "Create leave types and manage leave balances." },
+  { key: "hr.leave.approve", name: "Approve leave", description: "Approve or reject employee leave requests." },
+  { key: "hr.payroll.read", name: "View payroll", description: "View payroll runs and payslip details." },
+  { key: "hr.payroll.manage", name: "Manage payroll", description: "Create and process payroll runs." },
+  { key: "hr.payroll.approve", name: "Approve payroll", description: "Approve payroll runs." },
+  { key: "hr.payroll.pay", name: "Mark payroll paid", description: "Record payroll payment completion." },
+  { key: "hr.reports.read", name: "View HR reports", description: "View HR dashboards and reports." },
 ] as const;
 
 function slugify(value: string): string {
@@ -240,6 +258,7 @@ export async function createOrganization(
       const financeModule = availableModules.find((module) => module.key === "finance");
       const crmModule = availableModules.find((module) => module.key === "crm");
       const procurementModule = availableModules.find((module) => module.key === "procurement");
+      const hrModule = availableModules.find((module) => module.key === "hr");
 
       await tx
         .insert(permissions)
@@ -254,7 +273,9 @@ export async function createOrganization(
                   ? crmModule?.id ?? null
                   : permission.key.startsWith("procurement.")
                     ? procurementModule?.id ?? null
-                    : null,
+                    : permission.key.startsWith("hr.")
+                      ? hrModule?.id ?? null
+                      : null,
           ...permission,
         })))
         .onConflictDoNothing({ target: permissions.key });

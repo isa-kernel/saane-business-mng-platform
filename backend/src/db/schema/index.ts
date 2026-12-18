@@ -19,3 +19,5 @@ export * from "./finance";
 
 export * from "./crm";
 export * from "./procurement";
+
+export * from "./hr";

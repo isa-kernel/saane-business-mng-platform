@@ -15,6 +15,7 @@ import { posRouter } from "./modules/pos/pos.routes";
 import { financeRouter } from "./modules/finance/finance.routes";
 import { crmRouter } from "./modules/crm/crm.routes";
 import { procurementRouter } from "./modules/procurement/procurement.routes";
+import { hrRouter } from "./modules/hr/hr.routes";
 
 const app = express();
 
@@ -39,6 +40,7 @@ app.use("/api/pos", posRouter);
 app.use("/api/finance", financeRouter);
 app.use("/api/crm", crmRouter);
 app.use("/api/procurement", procurementRouter);
+app.use("/api/hr", hrRouter);
 
 const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
   console.error("Unhandled API error:", error);
