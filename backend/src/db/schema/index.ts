@@ -16,3 +16,5 @@ export * from "./pos";
 export * from "./pos-advanced";
 
 export * from "./finance";
+
+export * from "./crm";

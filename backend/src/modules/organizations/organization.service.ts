@@ -84,6 +84,26 @@ const INITIAL_PERMISSIONS = [
   { key: "finance.reconciliation.manage", name: "Reconcile bank transactions", description: "Mark and manage bank statement reconciliation." },
   { key: "finance.reports.read", name: "View financial reports", description: "View trial balance, general ledger and financial statements." },
   { key: "finance.dashboard.read", name: "View finance dashboard", description: "View financial overview and outstanding balances." },
+  { key: "crm.setup.manage", name: "Initialize CRM", description: "Create the default CRM pipeline and stages." },
+  { key: "crm.customers.read", name: "View CRM customers", description: "View customer records and contact history." },
+  { key: "crm.customers.manage", name: "Manage CRM customers", description: "Create and update customers and contacts." },
+  { key: "crm.groups.read", name: "View customer groups", description: "View customer segments and groups." },
+  { key: "crm.groups.manage", name: "Manage customer groups", description: "Create groups and assign customers to groups." },
+  { key: "crm.leads.read", name: "View CRM leads", description: "View and filter leads." },
+  { key: "crm.leads.manage", name: "Manage CRM leads", description: "Create and update leads." },
+  { key: "crm.leads.convert", name: "Convert CRM leads", description: "Convert qualified leads into customer records." },
+  { key: "crm.pipeline.read", name: "View sales pipelines", description: "View opportunity pipelines and stages." },
+  { key: "crm.pipeline.manage", name: "Manage sales pipelines", description: "Create pipelines and configure stages." },
+  { key: "crm.opportunities.read", name: "View opportunities", description: "View sales opportunities." },
+  { key: "crm.opportunities.manage", name: "Manage opportunities", description: "Create, update and close sales opportunities." },
+  { key: "crm.activities.read", name: "View CRM activities", description: "View customer interactions and activity history." },
+  { key: "crm.activities.manage", name: "Manage CRM activities", description: "Record calls, emails, meetings and notes." },
+  { key: "crm.tasks.read", name: "View CRM tasks", description: "View CRM tasks and follow-ups." },
+  { key: "crm.tasks.manage", name: "Manage CRM tasks", description: "Create, assign and update CRM tasks." },
+  { key: "crm.quotes.read", name: "View CRM quotations", description: "View customer quotations." },
+  { key: "crm.quotes.manage", name: "Manage CRM quotations", description: "Create and update customer quotations." },
+  { key: "crm.dashboard.read", name: "View CRM dashboard", description: "View CRM operational metrics." },
+  { key: "crm.reports.read", name: "View CRM reports", description: "View lead, pipeline, task and quotation reports." },
 ] as const;
 
 function slugify(value: string): string {
@@ -203,6 +223,7 @@ export async function createOrganization(
       const inventoryModule = availableModules.find((module) => module.key === "inventory");
       const posModule = availableModules.find((module) => module.key === "pos");
       const financeModule = availableModules.find((module) => module.key === "finance");
+      const crmModule = availableModules.find((module) => module.key === "crm");
 
       await tx
         .insert(permissions)
@@ -213,7 +234,9 @@ export async function createOrganization(
               ? posModule?.id ?? null
               : permission.key.startsWith("finance.")
                 ? financeModule?.id ?? null
-                : null,
+                : permission.key.startsWith("crm.")
+                  ? crmModule?.id ?? null
+                  : null,
           ...permission,
         })))
         .onConflictDoNothing({ target: permissions.key });
