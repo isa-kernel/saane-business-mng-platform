@@ -1,6 +1,6 @@
 import { z } from "zod";
 const uuid=z.string().uuid();
-const date=z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/);
+const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const money=z.number().finite().min(0).max(999999999999);
 const qty=z.number().finite().positive().max(999999999);
 const nullableText=(max:number)=>z.string().trim().max(max).nullable().optional();
