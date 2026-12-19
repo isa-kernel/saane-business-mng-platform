@@ -1,0 +1,17 @@
+ "use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import AppShell from "@/components/layout/AppShell";
+import { useAuth } from "@/components/providers/AuthProvider";
+import { apiRequest } from "@/lib/api";
+import type { ApiEnvelope, CurrentOrganization } from "@/types/auth";
+import FinanceWorkspace from "@/modules/finance/FinanceWorkspace";
+export default function FinancePage() {
+ const router=useRouter(); const {user,loading}=useAuth();
+ const [organization,setOrganization]=useState<CurrentOrganization|null>(null); const [error,setError]=useState("");
+ useEffect(()=>{if(loading)return;if(!user){router.replace("/login");return;}apiRequest<ApiEnvelope<{organization:CurrentOrganization}>>("/api/organizations/current").then(r=>setOrganization(r.data.organization)).catch(e=>setError(e instanceof Error?e.message:"Unable to load organization."));},[loading,user,router]);
+ if(loading||(!organization&&!error))return <div className="authFormSide">Loading Finance workspace…</div>;
+ if(error||!organization)return <div className="authFormSide">{error||"Organization unavailable."}</div>;
+ const enabled=organization.enabledModules.some(m=>m.key==="finance");
+ return <AppShell organizationName={organization.name} enabledModules={organization.enabledModules.map(m=>m.key)}>{enabled?<FinanceWorkspace organization={organization}/>:<div className="panel"><h2 className="panelTitle">Finance is not enabled</h2><p className="muted">An organization administrator can activate this module.</p></div>}</AppShell>;
+}
