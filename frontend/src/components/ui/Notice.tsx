@@ -1,0 +1,1 @@
+export default function Notice({ children, kind = "error" }: { children: string; kind?: "error" | "success" | "info" }) { return <div className={`notice notice-${kind}`} role="status">{children}</div>; }

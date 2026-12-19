@@ -1,12 +1,13 @@
-
-export default function Home() {
-  return (
-    <main>
-      <h1>SAANE Business Platform</h1>
-      <p>
-        Integrated business management, built for growing
-        organizations.
-      </p>
-    </main>
-  );
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import AppShell from "@/components/layout/AppShell";
+import { useAuth } from "@/components/providers/AuthProvider";
+import { apiRequest } from "@/lib/api";
+import type { ApiEnvelope, CurrentOrganization, OrganizationSummary } from "@/types/auth";
+const modules = [{key:"inventory",name:"Inventory",desc:"Products, stock levels, transfers and stocktakes.",icon:"▦"},{key:"pos",name:"Point of Sale",desc:"Checkout, payments, cashier sessions and receipts.",icon:"▣"},{key:"finance",name:"Finance",desc:"Accounting, expenses, invoices and financial reports.",icon:"◈"},{key:"crm",name:"Customer Relations",desc:"Customers, leads, opportunities and quotations.",icon:"♧"},{key:"procurement",name:"Procurement",desc:"Suppliers, purchase orders and goods receiving.",icon:"⇄"},{key:"hr",name:"People & HR",desc:"Employees, attendance, leave and payroll workflows.",icon:"♙"}];
+export default function DashboardPage(){const router=useRouter();const {user,loading}=useAuth();const [org,setOrg]=useState<CurrentOrganization|null>(null);const [busy,setBusy]=useState(true);const [error,setError]=useState("");
+ useEffect(()=>{if(loading)return;if(!user){router.replace("/login");return;}let active=true;(async()=>{try{const result=await apiRequest<ApiEnvelope<{organizations:OrganizationSummary[]}>>("/api/organizations");if(!active)return;if(!result.data.organizations.length){router.replace("/onboarding");return;}const saved=typeof window!=="undefined"?localStorage.getItem("saane.organizationId"):null;const chosen=result.data.organizations.find(x=>x.id===saved)||result.data.organizations[0];await apiRequest(`/api/organizations/${chosen.id}/switch`,{method:"POST"});localStorage.setItem("saane.organizationId",chosen.id);const current=await apiRequest<ApiEnvelope<{organization:CurrentOrganization}>>("/api/organizations/current");if(active)setOrg(current.data.organization);}catch(e){if(active)setError(e instanceof Error?e.message:"Unable to load your organization.");}finally{if(active)setBusy(false);}})();return()=>{active=false;};},[user,loading,router]);
+ if(loading||busy)return <div className="authFormSide"><p className="muted">Loading your SAANE workspace…</p></div>;if(!user)return null;if(error)return <div className="authFormSide"><div className="authCard"><h2>Workspace unavailable</h2><p>{error}</p><button className="primaryButton" onClick={()=>location.reload()}>Try again</button></div></div>;if(!org)return null;const enabled=org.enabledModules.map(m=>m.key);
+ return <AppShell organizationName={org.name} enabledModules={enabled}><div className="pageHeading"><div><div className="eyebrow">BUSINESS OVERVIEW</div><h1>Good to see you, {user.firstName}.</h1><p>Here’s your {org.name} workspace at a glance.</p></div><button className="secondaryButton" onClick={()=>router.push("/organizations")}>Switch organization</button></div><div className="statsGrid"><div className="statCard"><span>Enabled modules</span><b>{enabled.length} / 6</b><small>Active in this organization</small></div><div className="statCard"><span>Current branch</span><b>{org.headquarters?.name||"Not available"}</b><small>Headquarters workspace</small></div><div className="statCard"><span>Currency</span><b>{org.defaultCurrency}</b><small>Organization default</small></div><div className="statCard"><span>Country</span><b>{org.countryCode}</b><small>Organization registration</small></div></div><div className="pageHeading" style={{marginTop:32,marginBottom:16}}><div><div className="eyebrow">YOUR WORKSPACE</div><h1 style={{fontSize:18}}>Business modules</h1><p>Open an enabled module to manage its operations.</p></div></div><div className="moduleGrid">{modules.map(m=>{const on=enabled.includes(m.key);return <a key={m.key} href={on?`/${m.key}`:"#"} className="moduleCard" onClick={e=>{if(!on)e.preventDefault();}}><span className="moduleIcon">{m.icon}</span><b>{m.name}</b><p>{m.desc}</p><span className={`moduleStatus ${on?"":"off"}`}>{on?"● ENABLED":"○ NOT ACTIVATED"}</span></a>;})}</div><div className="panel emptyPanel" style={{marginTop:20}}><span className="emptyIcon">✦</span><div><b>Your business data will appear here</b><p>Operational metrics will populate as you begin using your enabled modules.</p></div></div></AppShell>;
 }

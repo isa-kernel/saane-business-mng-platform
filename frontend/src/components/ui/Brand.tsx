@@ -1,0 +1,1 @@
+export default function Brand({ compact = false }: { compact?: boolean }) { return <div className="brand"><span className="brand-mark">S</span>{!compact && <span className="brand-name">SAANE<span>Business Platform</span></span>}</div>; }
