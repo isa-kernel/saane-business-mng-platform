@@ -76,7 +76,9 @@ export default function AppShell({ children, organizationName, enabledModules = 
 
   const pageTitle = pathname === "/"
     ? "Overview"
-    : nav.find((item) => item.href === pathname)?.label || pathname.split("/").filter(Boolean).join(" / ").replaceAll("-", " ");
+    : pathname === "/branches"
+      ? "Branch management"
+      : nav.find((item) => item.href === pathname)?.label || pathname.split("/").filter(Boolean).join(" / ").replaceAll("-", " ");
 
   return (
     <div className={styles.shell}>
@@ -121,6 +123,7 @@ export default function AppShell({ children, organizationName, enabledModules = 
           })}
         </nav>
         <div className={styles.sidebarBottom}>
+          <Link href="/branches" className={`${styles.navItem} ${pathname === "/branches" ? styles.active : ""}`}><span aria-hidden="true">⌂</span>Branches</Link>
           <Link href="/organizations" className={styles.navItem}><span aria-hidden="true">⇄</span>Organizations</Link>
           <Link href="/settings" className={styles.navItem}><span aria-hidden="true">⚙</span>Settings</Link>
           <div className={styles.plan}><span className={styles.planDot} />All systems operational<small>SAANE workspace</small></div>
