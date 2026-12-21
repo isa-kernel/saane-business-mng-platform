@@ -62,8 +62,8 @@ export const hrEmployees = pgTable("hr_employees", {
   foreignKey({ columns: [t.organizationId, t.jobTitleId], foreignColumns: [hrJobTitles.organizationId, hrJobTitles.id], name: "hr_employees_job_title_fk" }).onDelete("restrict"),
   uniqueIndex("hr_employees_org_number_unique").on(t.organizationId, t.employeeNumber),
   uniqueIndex("hr_employees_org_id_unique").on(t.organizationId, t.id),
-  check("hr_employees_type_check", sql`${t.employmentType} in ('permanent','contract','temporary','casual','intern')`),
-  check("hr_employees_status_check", sql`${t.employmentStatus} in ('active','on_leave','suspended','terminated')`),
+  check("hr_employees_type_check", sql`${t.employmentType} in ('permanent', 'contract', 'temporary', 'casual', 'intern')`),
+  check("hr_employees_status_check", sql`${t.employmentStatus} in ('active', 'on_leave', 'suspended', 'terminated')`),
   index("hr_employees_org_branch_status_idx").on(t.organizationId, t.branchId, t.employmentStatus),
 ]);
 
@@ -84,9 +84,9 @@ export const hrEmploymentContracts = pgTable("hr_employment_contracts", {
 }, (t) => [
   foreignKey({ columns: [t.organizationId, t.employeeId], foreignColumns: [hrEmployees.organizationId, hrEmployees.id], name: "hr_contracts_employee_fk" }).onDelete("restrict"),
   check("hr_contracts_salary_check", sql`${t.basicSalary} >= 0`),
-  check("hr_contracts_type_check", sql`${t.contractType} in ('permanent','fixed_term','casual','internship')`),
-  check("hr_contracts_frequency_check", sql`${t.payFrequency} in ('monthly','weekly','biweekly')`),
-  check("hr_contracts_status_check", sql`${t.status} in ('active','expired','terminated')`),
+  check("hr_contracts_type_check", sql`${t.contractType} in ('permanent', 'fixed_term', 'casual', 'internship')`),
+  check("hr_contracts_frequency_check", sql`${t.payFrequency} in ('monthly', 'weekly', 'biweekly')`),
+  check("hr_contracts_status_check", sql`${t.status} in ('active', 'expired', 'terminated')`),
   index("hr_contracts_employee_status_idx").on(t.organizationId, t.employeeId, t.status),
 ]);
 
@@ -102,7 +102,7 @@ export const hrPayComponents = pgTable("hr_pay_components", {
 }, (t) => [
   uniqueIndex("hr_pay_components_org_code_unique").on(t.organizationId, t.code),
   uniqueIndex("hr_pay_components_org_id_unique").on(t.organizationId, t.id),
-  check("hr_pay_components_type_check", sql`${t.componentType} in ('earning','deduction')`),
+  check("hr_pay_components_type_check", sql`${t.componentType} in ('earning', 'deduction')`),
 ]);
 
 export const hrEmployeePayComponents = pgTable("hr_employee_pay_components", {
@@ -137,6 +137,7 @@ export const hrShifts = pgTable("hr_shifts", {
 }, (t) => [
   foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "hr_shifts_branch_fk" }).onDelete("restrict"),
   uniqueIndex("hr_shifts_org_branch_code_unique").on(t.organizationId, t.branchId, t.code),
+  uniqueIndex("hr_shifts_org_id_unique").on(t.organizationId, t.id),
   check("hr_shifts_break_check", sql`${t.breakMinutes} >= 0 and ${t.breakMinutes} <= 600`),
 ]);
 
@@ -173,8 +174,8 @@ export const hrAttendance = pgTable("hr_attendance", {
   foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "hr_attendance_branch_fk" }).onDelete("restrict"),
   foreignKey({ columns: [t.organizationId, t.employeeId], foreignColumns: [hrEmployees.organizationId, hrEmployees.id], name: "hr_attendance_employee_fk" }).onDelete("cascade"),
   uniqueIndex("hr_attendance_employee_date_unique").on(t.organizationId, t.employeeId, t.workDate),
-  check("hr_attendance_status_check", sql`${t.status} in ('present','late','absent','half_day','remote')`),
-  check("hr_attendance_time_check", sql`${t.clockOut} is null or ${t.clockIn} is not null and ${t.clockOut} >= ${t.clockIn}`),
+  check("hr_attendance_status_check", sql`${t.status} in ('present', 'late', 'absent', 'half_day', 'remote')`),
+  check("hr_attendance_time_check", sql`${t.clockOut} is null or ${t.clockIn} is not null and ${t.clockOut} >= ${t.clockIn} `),
   index("hr_attendance_branch_date_idx").on(t.organizationId, t.branchId, t.workDate),
 ]);
 
@@ -208,7 +209,7 @@ export const hrLeaveBalances = pgTable("hr_leave_balances", {
   foreignKey({ columns: [t.organizationId, t.employeeId], foreignColumns: [hrEmployees.organizationId, hrEmployees.id], name: "hr_leave_balances_employee_fk" }).onDelete("cascade"),
   foreignKey({ columns: [t.organizationId, t.leaveTypeId], foreignColumns: [hrLeaveTypes.organizationId, hrLeaveTypes.id], name: "hr_leave_balances_type_fk" }).onDelete("restrict"),
   uniqueIndex("hr_leave_balances_employee_type_year_unique").on(t.organizationId, t.employeeId, t.leaveTypeId, t.leaveYear),
-  check("hr_leave_balances_values_check", sql`${t.allocatedDays} >= 0 and ${t.usedDays} >= 0 and ${t.usedDays} <= ${t.allocatedDays}`),
+  check("hr_leave_balances_values_check", sql`${t.allocatedDays} >= 0 and ${t.usedDays} >= 0 and ${t.usedDays} <= ${t.allocatedDays} `),
 ]);
 
 export const hrLeaveRequests = pgTable("hr_leave_requests", {
@@ -229,7 +230,7 @@ export const hrLeaveRequests = pgTable("hr_leave_requests", {
   foreignKey({ columns: [t.organizationId, t.employeeId], foreignColumns: [hrEmployees.organizationId, hrEmployees.id], name: "hr_leave_requests_employee_fk" }).onDelete("cascade"),
   foreignKey({ columns: [t.organizationId, t.leaveTypeId], foreignColumns: [hrLeaveTypes.organizationId, hrLeaveTypes.id], name: "hr_leave_requests_type_fk" }).onDelete("restrict"),
   check("hr_leave_requests_dates_check", sql`${t.endDate} >= ${t.startDate} and ${t.daysRequested} > 0`),
-  check("hr_leave_requests_status_check", sql`${t.status} in ('pending','approved','rejected','cancelled')`),
+  check("hr_leave_requests_status_check", sql`${t.status} in ('pending', 'approved', 'rejected', 'cancelled')`),
   index("hr_leave_requests_org_status_idx").on(t.organizationId, t.status, t.startDate),
 ]);
 
@@ -257,8 +258,8 @@ export const hrPayrollRuns = pgTable("hr_payroll_runs", {
   foreignKey({ columns: [t.organizationId, t.branchId], foreignColumns: [branches.organizationId, branches.id], name: "hr_payroll_runs_branch_fk" }).onDelete("restrict"),
   uniqueIndex("hr_payroll_runs_org_number_unique").on(t.organizationId, t.runNumber),
   uniqueIndex("hr_payroll_runs_org_id_unique").on(t.organizationId, t.id),
-  check("hr_payroll_runs_dates_check", sql`${t.periodEnd} >= ${t.periodStart}`),
-  check("hr_payroll_runs_status_check", sql`${t.status} in ('draft','submitted','approved','paid','cancelled')`),
+  check("hr_payroll_runs_dates_check", sql`${t.periodEnd} >= ${t.periodStart} `),
+  check("hr_payroll_runs_status_check", sql`${t.status} in ('draft', 'submitted', 'approved', 'paid', 'cancelled')`),
 ]);
 
 export const hrPayrollRunLines = pgTable("hr_payroll_run_lines", {
@@ -278,6 +279,7 @@ export const hrPayrollRunLines = pgTable("hr_payroll_run_lines", {
   foreignKey({ columns: [t.organizationId, t.payrollRunId], foreignColumns: [hrPayrollRuns.organizationId, hrPayrollRuns.id], name: "hr_payroll_run_lines_run_fk" }).onDelete("cascade"),
   foreignKey({ columns: [t.organizationId, t.employeeId], foreignColumns: [hrEmployees.organizationId, hrEmployees.id], name: "hr_payroll_run_lines_employee_fk" }).onDelete("restrict"),
   uniqueIndex("hr_payroll_run_lines_employee_unique").on(t.organizationId, t.payrollRunId, t.employeeId),
+  uniqueIndex("hr_payroll_run_lines_org_id_unique").on(t.organizationId, t.id),
   check("hr_payroll_run_lines_values_check", sql`${t.basicPay} >= 0 and ${t.earningsTotal} >= 0 and ${t.deductionsTotal} >= 0 and ${t.grossPay} >= 0 and ${t.netPay} >= 0`),
 ]);
 
@@ -292,6 +294,6 @@ export const hrPayrollLineComponents = pgTable("hr_payroll_line_components", {
 }, (t) => [
   foreignKey({ columns: [t.organizationId, t.payrollRunLineId], foreignColumns: [hrPayrollRunLines.organizationId, hrPayrollRunLines.id], name: "hr_payroll_line_components_line_fk" }).onDelete("cascade"),
   foreignKey({ columns: [t.organizationId, t.componentId], foreignColumns: [hrPayComponents.organizationId, hrPayComponents.id], name: "hr_payroll_line_components_component_fk" }).onDelete("restrict"),
-  check("hr_payroll_line_components_type_check", sql`${t.componentType} in ('earning','deduction')`),
+  check("hr_payroll_line_components_type_check", sql`${t.componentType} in ('earning', 'deduction')`),
   check("hr_payroll_line_components_amount_check", sql`${t.amount} >= 0`),
 ]);

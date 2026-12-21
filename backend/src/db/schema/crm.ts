@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable, uuid, varchar, text, numeric, date, timestamp, boolean,
-  integer, index, uniqueIndex, foreignKey, check,
+  integer, index, uniqueIndex, foreignKey, check
 } from "drizzle-orm/pg-core";
 import { organizations, branches } from "./organizations";
 import { users } from "./users";

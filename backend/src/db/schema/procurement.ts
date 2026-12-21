@@ -109,6 +109,7 @@ export const procurementPurchaseOrderLines = pgTable("procurement_purchase_order
 }, (t) => [
   foreignKey({ columns: [t.organizationId, t.purchaseOrderId], foreignColumns: [procurementPurchaseOrders.organizationId, procurementPurchaseOrders.id], name: "procurement_po_lines_order_fk" }).onDelete("cascade"),
   foreignKey({ columns: [t.organizationId, t.productId], foreignColumns: [inventoryProducts.organizationId, inventoryProducts.id], name: "procurement_po_lines_product_fk" }).onDelete("restrict"),
+  uniqueIndex("procurement_purchase_order_lines_org_id_unique").on(t.organizationId, t.id),
   check("procurement_po_lines_quantity_check", sql`${t.quantity} > 0 and ${t.receivedQuantity} >= 0 and ${t.receivedQuantity} <= ${t.quantity}`),
   check("procurement_po_lines_cost_check", sql`${t.unitCost} >= 0 and ${t.discountAmount} >= 0 and ${t.taxAmount} >= 0 and ${t.lineTotal} >= 0`),
   index("procurement_po_lines_order_idx").on(t.organizationId, t.purchaseOrderId),
@@ -182,7 +183,6 @@ export const procurementSupplierReturnLines = pgTable("procurement_supplier_retu
   foreignKey({ columns: [t.organizationId, t.productId], foreignColumns: [inventoryProducts.organizationId, inventoryProducts.id], name: "procurement_supplier_return_lines_product_fk" }).onDelete("restrict"),
   check("procurement_supplier_return_lines_qty_check", sql`${t.quantity} > 0 and ${t.unitCost} >= 0`),
 ]);
-
 
 // Links a Finance supplier bill to its originating Procurement purchase order.
 // Finance remains the source of truth for payable balances; this table is reconciliation metadata only.
