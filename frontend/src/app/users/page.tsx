@@ -10,67 +10,21 @@ import type { ApiEnvelope, CurrentOrganization } from "@/types/auth";
 import styles from "./UsersPage.module.scss";
 
 type Branch = { id: string; name: string; code?: string; status?: string };
-type Role = { id: string; name: string; code?: string; description?: string; isSystem?: boolean; status?: string };
-type Member = {
-  membershipId: string;
-  userId?: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  status: string;
-  roles: Role[];
-  branchNames: string[];
-};
+type Role = { id: string; name: string; description?: string | null; isSystem: boolean; isActive: boolean; permissionIds: string[] };
+type Permission = { id: string; key: string; name: string; description?: string | null };
+type MemberRole = { roleId: string; roleName: string; branchId: string | null };
+type Member = { membershipId: string; userId: string; firstName: string; lastName: string; email: string; membershipStatus: string; userStatus: string; roles: MemberRole[] };
+type PermissionGroup = { title: string; items: Permission[] };
 
-type InviteForm = { email: string; roleId: string; branchId: string };
-const emptyInvite: InviteForm = { email: "", roleId: "", branchId: "" };
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" ? value as Record<string, unknown> : {};
-}
-function text(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-function arrayFrom<T>(value: unknown, key: string): T[] {
-  const root = record(value);
-  const candidate = root[key];
-  return Array.isArray(candidate) ? candidate as T[] : [];
-}
-function getError(error: unknown) {
-  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
-}
-function normalizeRole(value: unknown): Role {
-  const item = record(value);
-  return {
-    id: text(item.id ?? item.roleId),
-    name: text(item.name ?? item.displayName ?? item.code) || "Unnamed role",
-    code: text(item.code),
-    description: text(item.description),
-    isSystem: item.isSystem === true,
-    status: text(item.status),
-  };
-}
-function normalizeMember(value: unknown): Member {
-  const item = record(value);
-  const membership = record(item.membership);
-  const user = record(item.user ?? membership.user);
-  const rawRoles = item.roles ?? membership.roles ?? item.memberRoles ?? [];
-  const rawBranches = item.branches ?? membership.branches ?? item.branchAccess ?? [];
-  const roles = Array.isArray(rawRoles) ? rawRoles.map((entry) => normalizeRole(record(entry).role ?? entry)).filter((role) => role.id) : [];
-  const branchNames = Array.isArray(rawBranches) ? rawBranches.map((entry) => {
-    const branch = record(record(entry).branch ?? entry);
-    return text(branch.name ?? branch.branchName);
-  }).filter(Boolean) : [];
-  return {
-    membershipId: text(item.membershipId ?? item.id ?? membership.id),
-    userId: text(item.userId ?? user.id),
-    firstName: text(item.firstName ?? user.firstName),
-    lastName: text(item.lastName ?? user.lastName),
-    email: text(item.email ?? user.email),
-    status: text(item.status ?? membership.status) || "active",
-    roles,
-    branchNames,
-  };
+function getError(error: unknown) { return error instanceof Error ? error.message : "Something went wrong. Please try again."; }
+function groupPermissions(items: Permission[]): PermissionGroup[] {
+  const groups = new Map<string, Permission[]>();
+  for (const item of items) {
+    const prefix = item.key.split(".")[0] || "other";
+    const title = prefix === "pos" ? "Point of Sale" : prefix.charAt(0).toUpperCase() + prefix.slice(1);
+    groups.set(title, [...(groups.get(title) || []), item]);
+  }
+  return [...groups.entries()].map(([title, grouped]) => ({ title, items: grouped }));
 }
 
 export default function UsersPage() {
@@ -80,33 +34,34 @@ export default function UsersPage() {
   const [members, setMembers] = useState<Member[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [invite, setInvite] = useState<InviteForm>(emptyInvite);
-  const [showInvite, setShowInvite] = useState(false);
+  const [permissions, setPermissions] = useState<Permission[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [showInvite, setShowInvite] = useState(false);
+  const [showRole, setShowRole] = useState(false);
+  const [invite, setInvite] = useState({ email: "", roleId: "", branchId: "" });
+  const [roleForm, setRoleForm] = useState({ id: "", name: "", description: "", permissionIds: [] as string[] });
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+    setLoading(true); setError("");
     try {
-      const [orgResult, memberResult, roleResult, branchResult] = await Promise.all([
+      const [orgResult, memberResult, roleResult, branchResult, permissionResult] = await Promise.all([
         apiRequest<ApiEnvelope<{ organization: CurrentOrganization }>>("/api/organizations/current"),
-        apiRequest<ApiEnvelope<{ members: unknown[] }>>("/api/organization-admin/members"),
-        apiRequest<ApiEnvelope<{ roles: unknown[] }>>("/api/organization-admin/roles"),
+        apiRequest<ApiEnvelope<{ members: Member[] }>>("/api/organization-admin/members"),
+        apiRequest<ApiEnvelope<{ roles: Role[] }>>("/api/organization-admin/roles"),
         apiRequest<ApiEnvelope<{ branches: Branch[] }>>("/api/organization-admin/branches"),
+        apiRequest<ApiEnvelope<{ permissions: Permission[] }>>("/api/organization-admin/permissions"),
       ]);
       setOrganization(orgResult.data.organization);
-      setMembers((memberResult.data.members || []).map(normalizeMember));
-      setRoles((roleResult.data.roles || []).map(normalizeRole).filter((role) => role.id));
+      setMembers(memberResult.data.members || []);
+      setRoles(roleResult.data.roles || []);
       setBranches(branchResult.data.branches || []);
-    } catch (reason) {
-      setError(getError(reason));
-    } finally {
-      setLoading(false);
-    }
+      setPermissions(permissionResult.data.permissions || []);
+    } catch (reason) { setError(getError(reason)); }
+    finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -115,172 +70,138 @@ export default function UsersPage() {
     void load();
   }, [authLoading, user, router, load]);
 
-  const availableRoles = useMemo(() => roles.filter((role) => role.status !== "inactive"), [roles]);
+  const permissionGroups = useMemo(() => groupPermissions(permissions), [permissions]);
+  const activeRoles = roles.filter((role) => role.isActive);
 
-  function beginInvite() {
-    setInvite({ ...emptyInvite, roleId: availableRoles[0]?.id || "" });
-    setMessage("");
-    setError("");
-    setShowInvite(true);
+  function startInvite() {
+    setInvite({ email: "", roleId: activeRoles[0]?.id || "", branchId: "" });
+    setShowInvite(true); setShowRole(false); setError(""); setMessage("");
   }
-
   async function submitInvite(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSaving(true);
-    setError("");
-    setMessage("");
+    event.preventDefault(); setSaving(true); setError(""); setMessage("");
     try {
-      const body: { email: string; roleId: string; branchId?: string } = {
-        email: invite.email.trim().toLowerCase(),
-        roleId: invite.roleId,
-      };
+      const body: { email: string; roleId: string; branchId?: string } = { email: invite.email.trim().toLowerCase(), roleId: invite.roleId };
       if (invite.branchId) body.branchId = invite.branchId;
-      await apiRequest("/api/invitations", { method: "POST", body: JSON.stringify(body) });
-      setMessage(`Invitation submitted for ${body.email}. The invitation email should be delivered using the configured email service.`);
-      setInvite(emptyInvite);
-      setShowInvite(false);
-      await load();
-    } catch (reason) {
-      setError(getError(reason));
-    } finally {
-      setSaving(false);
-    }
+      const result = await apiRequest<ApiEnvelope<{ invitation: { email: string; expiresAt: string }; message: string }>>("/api/invitations", { method: "POST", body: JSON.stringify(body) });
+      setMessage(`Invitation sent to ${result.data.invitation.email}. Ask the invitee to open the email and accept it before signing in.`);
+      setShowInvite(false); await load();
+    } catch (reason) { setError(getError(reason)); }
+    finally { setSaving(false); }
   }
 
+  function startCreateRole() {
+    setRoleForm({ id: "", name: "", description: "", permissionIds: [] });
+    setShowRole(true); setShowInvite(false); setError(""); setMessage("");
+  }
+  function startEditRole(role: Role) {
+    setRoleForm({ id: role.id, name: role.name, description: role.description || "", permissionIds: role.permissionIds || [] });
+    setShowRole(true); setShowInvite(false); setError(""); setMessage("");
+  }
+  function togglePermission(permissionId: string) {
+    setRoleForm((current) => ({ ...current, permissionIds: current.permissionIds.includes(permissionId) ? current.permissionIds.filter((id) => id !== permissionId) : [...current.permissionIds, permissionId] }));
+  }
+  function toggleGroup(group: PermissionGroup, checked: boolean) {
+    setRoleForm((current) => {
+      const ids = new Set(current.permissionIds);
+      group.items.forEach((item) => checked ? ids.add(item.id) : ids.delete(item.id));
+      return { ...current, permissionIds: [...ids] };
+    });
+  }
+  async function submitRole(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setSaving(true); setError(""); setMessage("");
+    try {
+      const body = { name: roleForm.name.trim(), description: roleForm.description.trim(), permissionIds: roleForm.permissionIds };
+      const path = roleForm.id ? `/api/organization-admin/roles/${roleForm.id}` : "/api/organization-admin/roles";
+      const method = roleForm.id ? "PATCH" : "POST";
+      await apiRequest(path, { method, body: JSON.stringify(body) });
+      setMessage(roleForm.id ? "Role updated." : "Role created.");
+      setShowRole(false); await load();
+    } catch (reason) { setError(getError(reason)); }
+    finally { setSaving(false); }
+  }
+  async function assignRole(member: Member, roleId: string, branchId: string) {
+    setBusyId(member.membershipId); setError(""); setMessage("");
+    try {
+      const body: { roleId: string; branchId?: string } = { roleId };
+      if (branchId) body.branchId = branchId;
+      await apiRequest(`/api/organization-admin/members/${member.membershipId}/roles`, { method: "POST", body: JSON.stringify(body) });
+      setMessage("Role assigned successfully."); await load();
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusyId(""); }
+  }
+  async function removeRole(member: Member, role: MemberRole) {
+    if (!window.confirm(`Remove ${role.roleName} from ${member.email}${role.branchId ? " for this branch" : ""}?`)) return;
+    setBusyId(member.membershipId); setError(""); setMessage("");
+    try {
+      const query = role.branchId ? `?branchId=${encodeURIComponent(role.branchId)}` : "";
+      await apiRequest(`/api/organization-admin/members/${member.membershipId}/roles/${role.roleId}${query}`, { method: "DELETE" });
+      setMessage("Role removed."); await load();
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusyId(""); }
+  }
   async function changeStatus(member: Member) {
-    if (!member.membershipId) return;
-    const nextStatus = member.status === "suspended" ? "active" : "suspended";
-    const action = nextStatus === "suspended" ? "Suspend" : "Reactivate";
-    if (!window.confirm(`${action} access for ${member.email}?`)) return;
-    setBusyId(member.membershipId);
-    setError("");
-    setMessage("");
+    const status = member.membershipStatus === "suspended" ? "active" : "suspended";
+    if (!window.confirm(`${status === "active" ? "Reactivate" : "Suspend"} ${member.email}?`)) return;
+    setBusyId(member.membershipId); setError(""); setMessage("");
     try {
-      await apiRequest(`/api/organization-admin/members/${member.membershipId}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      setMessage(`${member.email} is now ${nextStatus}.`);
-      await load();
-    } catch (reason) {
-      setError(getError(reason));
-    } finally {
-      setBusyId("");
-    }
-  }
-
-  async function assignRole(member: Member, roleId: string) {
-    if (!member.membershipId || !roleId) return;
-    setBusyId(member.membershipId);
-    setError("");
-    setMessage("");
-    try {
-      await apiRequest(`/api/organization-admin/members/${member.membershipId}/roles`, {
-        method: "POST",
-        body: JSON.stringify({ roleId }),
-      });
-      setMessage("Role assigned successfully.");
-      await load();
-    } catch (reason) {
-      setError(getError(reason));
-    } finally {
-      setBusyId("");
-    }
-  }
-
-  async function removeRole(member: Member, role: Role) {
-    if (!member.membershipId) return;
-    if (!window.confirm(`Remove the ${role.name} role from ${member.email}?`)) return;
-    setBusyId(member.membershipId);
-    setError("");
-    setMessage("");
-    try {
-      await apiRequest(`/api/organization-admin/members/${member.membershipId}/roles/${role.id}`, { method: "DELETE" });
-      setMessage(`${role.name} role removed.`);
-      await load();
-    } catch (reason) {
-      setError(getError(reason));
-    } finally {
-      setBusyId("");
-    }
+      await apiRequest(`/api/organization-admin/members/${member.membershipId}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
+      setMessage(`Membership ${status}.`); await load();
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusyId(""); }
   }
 
   if (authLoading || !user || (loading && !organization)) return <div className="authFormSide">Loading user management…</div>;
-
-  return (
-    <AppShell organizationName={organization?.name || "User management"}>
-      <div className={styles.workspace}>
-        <header className={styles.heading}>
-          <div>
-            <div className={styles.eyebrow}>ORGANIZATION ADMINISTRATION</div>
-            <h1>Users & roles</h1>
-            <p>Invite people, manage organization membership and assign existing roles for {organization?.name || "this organization"}.</p>
+  return <AppShell organizationName={organization?.name || "User management"}>
+    <div className={styles.workspace}>
+      <header className={styles.heading}>
+        <div><div className={styles.eyebrow}>ORGANIZATION ADMINISTRATION</div><h1>Users & roles</h1><p>Invite team members and control exactly what they can access in {organization?.name || "this organization"}.</p></div>
+        <div className={styles.headerActions}><button className={styles.secondaryButton} onClick={startCreateRole}>＋ Create role</button><button className={styles.primaryButton} onClick={startInvite} disabled={!activeRoles.length}>＋ Invite user</button></div>
+      </header>
+      <div className={styles.info}><b>How access works:</b> A role is a named set of permissions. Assigning a role grants those permissions. An optional branch on an invitation or role assignment scopes that role to that branch. The backend still enforces every permission.</div>
+      {message && <Notice kind="success">{message}</Notice>}{error && <Notice>{error}</Notice>}
+      {showInvite && <section className={styles.panel}>
+        <div className={styles.panelHeading}><div><h2>Invite a user</h2><p>The invitee receives an email link to create their account and join this organization.</p></div><button className={styles.closeButton} type="button" onClick={() => setShowInvite(false)}>✕</button></div>
+        <form className={styles.form} onSubmit={submitInvite}>
+          <label>Email address<input type="email" required value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} placeholder="person@company.com" /></label>
+          <label>Role<select required value={invite.roleId} onChange={(e) => setInvite({ ...invite, roleId: e.target.value })}><option value="" disabled>Select a role</option>{activeRoles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
+          <label className={styles.full}>Branch scope <span className={styles.optional}>Optional</span><select value={invite.branchId} onChange={(e) => setInvite({ ...invite, branchId: e.target.value })}><option value="">Entire organization (role not branch-restricted)</option>{branches.filter((branch) => branch.status === "active").map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select><small>Choose a branch to attach the invited role to that branch. Leave blank for organization-wide role assignment.</small></label>
+          <div className={styles.formActions}><button type="button" className={styles.secondaryButton} onClick={() => setShowInvite(false)}>Cancel</button><button className={styles.primaryButton} disabled={saving || !invite.roleId}>{saving ? "Sending…" : "Send invitation"}</button></div>
+        </form>
+      </section>}
+      {showRole && <section className={styles.panel}>
+        <div className={styles.panelHeading}><div><h2>{roleForm.id ? "Edit role" : "Create role"}</h2><p>Choose the exact permissions this role should have.</p></div><button type="button" className={styles.closeButton} onClick={() => setShowRole(false)}>✕</button></div>
+        <form onSubmit={submitRole} className={styles.roleForm}>
+          <div className={styles.form}>
+            <label>Role name<input required minLength={2} maxLength={100} value={roleForm.name} onChange={(e) => setRoleForm({ ...roleForm, name: e.target.value })} placeholder="e.g. Branch Manager" /></label>
+            <label>Description<input maxLength={1000} value={roleForm.description} onChange={(e) => setRoleForm({ ...roleForm, description: e.target.value })} placeholder="What this role is responsible for" /></label>
           </div>
-          <button className={styles.primaryButton} onClick={beginInvite} disabled={availableRoles.length === 0}>＋ Invite user</button>
-        </header>
-
-        <div className={styles.info}><b>Organization-level access.</b> Each invitation creates access to this organization only. The selected role controls permissions; an optional branch limits the invitation to a branch where supported by the backend.</div>
-        {message && <Notice kind="success">{message}</Notice>}
-        {error && <Notice>{error}</Notice>}
-
-        {showInvite && (
-          <section className={styles.panel}>
-            <div className={styles.panelHeading}>
-              <div><h2>Invite a user</h2><p>Send an invitation with an initial role and optional branch assignment.</p></div>
-              <button type="button" className={styles.closeButton} onClick={() => setShowInvite(false)}>✕</button>
-            </div>
-            <form className={styles.form} onSubmit={submitInvite}>
-              <label>Email address<input type="email" required maxLength={255} value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} placeholder="person@company.com" /></label>
-              <label>Organization role<select required value={invite.roleId} onChange={(event) => setInvite({ ...invite, roleId: event.target.value })}><option value="" disabled>Select a role</option>{availableRoles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
-              <label className={styles.full}>Branch access <span className={styles.optional}>Optional</span><select value={invite.branchId} onChange={(event) => setInvite({ ...invite, branchId: event.target.value })}><option value="">No specific branch selected</option>{branches.filter((branch) => branch.status !== "inactive").map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select><small>The backend invitation contract accepts an optional branch ID. Leave blank if access should not be restricted to one branch.</small></label>
-              <div className={styles.formActions}><button type="button" className={styles.secondaryButton} onClick={() => setShowInvite(false)}>Cancel</button><button className={styles.primaryButton} disabled={saving || !invite.roleId}>{saving ? "Sending…" : "Send invitation"}</button></div>
-            </form>
-          </section>
-        )}
-
-        <section className={styles.panel}>
-          <div className={styles.panelHeading}>
-            <div><h2>Organization members</h2><p>{members.length} {members.length === 1 ? "member" : "members"} returned by the organization.</p></div>
-            <button className={styles.secondaryButton} onClick={() => void load()} disabled={loading}>↻ Refresh</button>
+          <div className={styles.permissionHeader}><h3>Permissions ({roleForm.permissionIds.length} selected)</h3><span>Choose only what this role needs.</span></div>
+          <div className={styles.permissionGroups}>
+            {permissionGroups.map((group) => {
+              const selectedCount = group.items.filter((item) => roleForm.permissionIds.includes(item.id)).length;
+              return <div className={styles.permissionGroup} key={group.title}>
+                <div className={styles.groupTitle}><b>{group.title}</b><label><input type="checkbox" checked={selectedCount === group.items.length} onChange={(e) => toggleGroup(group, e.target.checked)} /> Select all</label></div>
+                <div className={styles.permissionGrid}>{group.items.map((permission) => <label className={styles.permissionItem} key={permission.id}><input type="checkbox" checked={roleForm.permissionIds.includes(permission.id)} onChange={() => togglePermission(permission.id)} /><span><b>{permission.name}</b><small>{permission.description || permission.key}</small></span></label>)}</div>
+              </div>;
+            })}
           </div>
-          {loading ? <p className={styles.empty}>Loading members…</p> : members.length === 0 ? <p className={styles.empty}>No members were returned for this organization.</p> : (
-            <div className={styles.memberList}>
-              {members.map((member) => (
-                <article className={styles.memberCard} key={member.membershipId || member.userId || member.email}>
-                  <div className={styles.avatar}>{(member.firstName || member.email || "?").slice(0, 1).toUpperCase()}</div>
-                  <div className={styles.memberMain}>
-                    <div className={styles.memberHeading}>
-                      <div><h3>{[member.firstName, member.lastName].filter(Boolean).join(" ") || "Organization member"}</h3><p>{member.email || "Email unavailable"}</p></div>
-                      <span className={`${styles.status} ${member.status === "active" ? styles.active : styles.suspended}`}>{member.status}</span>
-                    </div>
-                    <div className={styles.roles}>
-                      {member.roles.length ? member.roles.map((role) => (
-                        <span className={styles.roleChip} key={role.id}>{role.name}<button type="button" aria-label={`Remove ${role.name} role`} title={`Remove ${role.name}`} disabled={busyId === member.membershipId} onClick={() => void removeRole(member, role)}>×</button></span>
-                      )) : <span className={styles.noRole}>No role returned</span>}
-                      {member.branchNames.length > 0 && <span className={styles.branchText}>Branches: {member.branchNames.join(", ")}</span>}
-                    </div>
-                    <div className={styles.memberActions}>
-                      <select aria-label={`Assign role to ${member.email}`} defaultValue="" disabled={busyId === member.membershipId} onChange={(event) => { const roleId = event.target.value; if (roleId) void assignRole(member, roleId); event.target.value = ""; }}>
-                        <option value="">＋ Assign role</option>
-                        {availableRoles.filter((role) => !member.roles.some((assigned) => assigned.id === role.id)).map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-                      </select>
-                      <button className={styles.secondaryButton} disabled={busyId === member.membershipId} onClick={() => void changeStatus(member)}>{busyId === member.membershipId ? "Saving…" : member.status === "suspended" ? "Reactivate access" : "Suspend access"}</button>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className={styles.panel}>
-          <div className={styles.panelHeading}><div><h2>Available organization roles</h2><p>Existing roles returned by the backend. Assign them to members above.</p></div></div>
-          {roles.length === 0 ? <p className={styles.empty}>No roles were returned. Invitations and role assignment are unavailable until roles are configured.</p> : (
-            <div className={styles.roleList}>{roles.map((role) => <div className={styles.roleRow} key={role.id}><div><b>{role.name}</b>{role.description && <p>{role.description}</p>}</div><span>{role.code || (role.isSystem ? "System role" : "Organization role")}</span></div>)}</div>
-          )}
-          <p className={styles.note}>This frontend batch uses the existing backend operations for listing roles and assigning/removing roles. Creating custom roles and editing individual permission rules are not exposed by the backend administration routes currently available, so those controls are intentionally not fabricated here.</p>
-        </section>
-      </div>
-    </AppShell>
-  );
+          <div className={styles.formActions}><button type="button" className={styles.secondaryButton} onClick={() => setShowRole(false)}>Cancel</button><button className={styles.primaryButton} disabled={saving || roleForm.permissionIds.length === 0}>{saving ? "Saving…" : roleForm.id ? "Save role" : "Create role"}</button></div>
+        </form>
+      </section>}
+      <section className={styles.panel}>
+        <div className={styles.panelHeading}><div><h2>Organization members</h2><p>{members.length} member records.</p></div><button className={styles.secondaryButton} onClick={() => void load()} disabled={loading}>↻ Refresh</button></div>
+        {loading ? <p className={styles.empty}>Loading members…</p> : !members.length ? <p className={styles.empty}>No members found.</p> : <div className={styles.memberList}>{members.map((member) => <article className={styles.memberCard} key={member.membershipId}>
+          <div className={styles.avatar}>{(member.firstName || member.email || "?")[0].toUpperCase()}</div>
+          <div className={styles.memberMain}><div className={styles.memberHeading}><div><h3>{[member.firstName, member.lastName].filter(Boolean).join(" ") || "Member"}</h3><p>{member.email}</p></div><span className={`${styles.status} ${member.membershipStatus === "active" ? styles.active : styles.suspended}`}>{member.membershipStatus}</span></div>
+            <div className={styles.roles}>{member.roles.length ? member.roles.map((role) => <span className={styles.roleChip} key={`${role.roleId}-${role.branchId || "org"}`}>{role.roleName}{role.branchId ? ` · ${branches.find((b) => b.id === role.branchId)?.name || "Branch"}` : ""}<button type="button" title="Remove role" onClick={() => void removeRole(member, role)} disabled={busyId === member.membershipId}>×</button></span>) : <span className={styles.noRole}>No role assigned</span>}</div>
+            <div className={styles.memberActions}><select aria-label={`Assign role to ${member.email}`} defaultValue="" disabled={busyId === member.membershipId} onChange={(e) => { const roleId = e.target.value; if (roleId) void assignRole(member, roleId, ""); e.currentTarget.value = ""; }}><option value="">＋ Assign organization role</option>{activeRoles.filter((r) => !member.roles.some((a) => a.roleId === r.id && !a.branchId)).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select><select aria-label={`Assign branch role to ${member.email}`} defaultValue="" disabled={busyId === member.membershipId} onChange={(e) => { const value = e.target.value; if (value) { const [roleId, branchId] = value.split("|"); void assignRole(member, roleId, branchId); } e.currentTarget.value = ""; }}><option value="">＋ Assign branch role</option>{activeRoles.flatMap((r) => branches.filter((b) => b.status === "active" && !member.roles.some((a) => a.roleId === r.id && a.branchId === b.id)).map((b) => <option key={`${r.id}|${b.id}`} value={`${r.id}|${b.id}`}>{r.name} · {b.name}</option>))}</select><button className={styles.secondaryButton} disabled={busyId === member.membershipId} onClick={() => void changeStatus(member)}>{member.membershipStatus === "suspended" ? "Reactivate" : "Suspend access"}</button></div>
+          </div>
+        </article>)}</div>}
+      </section>
+      <section className={styles.panel}>
+        <div className={styles.panelHeading}><div><h2>Organization roles</h2><p>Roles are reusable permission sets. System roles cannot be edited.</p></div></div>
+        {!roles.length ? <p className={styles.empty}>No roles returned.</p> : <div className={styles.roleList}>{roles.map((role) => <div className={styles.roleRow} key={role.id}><div><b>{role.name}</b>{role.description && <p>{role.description}</p>}<small>{role.permissionIds?.length || 0} permissions</small></div><div className={styles.roleRight}><span>{role.isSystem ? "System role" : "Custom role"}</span>{!role.isSystem && <button className={styles.secondaryButton} onClick={() => startEditRole(role)}>Edit permissions</button>}</div></div>)}</div>}
+      </section>
+    </div>
+  </AppShell>;
 }

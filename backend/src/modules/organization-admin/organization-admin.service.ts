@@ -8,12 +8,16 @@ import {
   membershipRoles,
   organizationMemberships,
   organizations,
+  permissions,
+  rolePermissions,
   roles,
   users,
 } from "../../db/schema";
 import type {
   assignRoleSchema,
   createBranchSchema,
+  createRoleSchema,
+  updateRoleSchema,
   updateBranchSchema,
   updateOrganizationSchema,
 } from "./organization-admin.schemas";
@@ -41,6 +45,8 @@ type UpdateOrganizationInput = z.infer<typeof updateOrganizationSchema>;
 type CreateBranchInput = z.infer<typeof createBranchSchema>;
 type UpdateBranchInput = z.infer<typeof updateBranchSchema>;
 type AssignRoleInput = z.infer<typeof assignRoleSchema>;
+type CreateRoleInput = z.infer<typeof createRoleSchema>;
+type UpdateRoleInput = z.infer<typeof updateRoleSchema>;
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
@@ -112,6 +118,46 @@ export async function updateOrganization(
     });
 
     return updated;
+  });
+}
+
+export async function listOrganizationPermissions() {
+  return db.select({ id: permissions.id, key: permissions.key, name: permissions.name, description: permissions.description, moduleId: permissions.moduleId })
+    .from(permissions).orderBy(permissions.key);
+}
+
+export async function createOrganizationRole(context: AdminRequestContext, input: CreateRoleInput) {
+  return db.transaction(async (tx) => {
+    const permissionRows = await tx.select({ id: permissions.id }).from(permissions).where(inArray(permissions.id, input.permissionIds));
+    if (permissionRows.length !== new Set(input.permissionIds).size) throw new OrganizationAdminError("One or more selected permissions are invalid.", 400, "INVALID_PERMISSIONS");
+    const [role] = await tx.insert(roles).values({ organizationId: context.organizationId, name: input.name, description: input.description || null, isSystem: false, isActive: true }).returning();
+    await tx.insert(rolePermissions).values(permissionRows.map((permission) => ({ organizationId: context.organizationId, roleId: role.id, permissionId: permission.id })));
+    await writeAudit(tx, context, "role.created", "role", role.id, { name: role.name, permissionIds: input.permissionIds });
+    return { ...role, permissionIds: input.permissionIds };
+  }).catch((error) => {
+    if (isUniqueViolation(error)) throw new OrganizationAdminError("A role with this name already exists.", 409, "ROLE_NAME_EXISTS");
+    throw error;
+  });
+}
+
+export async function updateOrganizationRole(context: AdminRequestContext, roleId: string, input: UpdateRoleInput) {
+  return db.transaction(async (tx) => {
+    const [existing] = await tx.select().from(roles).where(and(eq(roles.id, roleId), eq(roles.organizationId, context.organizationId))).limit(1);
+    if (!existing) throw new OrganizationAdminError("Role not found.", 404, "ROLE_NOT_FOUND");
+    if (existing.isSystem) throw new OrganizationAdminError("System roles cannot be edited.", 400, "SYSTEM_ROLE_READ_ONLY");
+    if (input.permissionIds) {
+      const permissionRows = await tx.select({ id: permissions.id }).from(permissions).where(inArray(permissions.id, input.permissionIds));
+      if (permissionRows.length !== new Set(input.permissionIds).size) throw new OrganizationAdminError("One or more selected permissions are invalid.", 400, "INVALID_PERMISSIONS");
+      await tx.delete(rolePermissions).where(and(eq(rolePermissions.organizationId, context.organizationId), eq(rolePermissions.roleId, roleId)));
+      await tx.insert(rolePermissions).values(permissionRows.map((permission) => ({ organizationId: context.organizationId, roleId, permissionId: permission.id })));
+    }
+    const values = { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description || null } : {}), updatedAt: new Date() };
+    const [updated] = await tx.update(roles).set(values).where(and(eq(roles.id, roleId), eq(roles.organizationId, context.organizationId))).returning();
+    await writeAudit(tx, context, "role.updated", "role", roleId, { ...values, ...(input.permissionIds ? { permissionIds: input.permissionIds } : {}) }, { name: existing.name, description: existing.description });
+    return { ...updated, ...(input.permissionIds ? { permissionIds: input.permissionIds } : {}) };
+  }).catch((error) => {
+    if (isUniqueViolation(error)) throw new OrganizationAdminError("A role with this name already exists.", 409, "ROLE_NAME_EXISTS");
+    throw error;
   });
 }
 
@@ -357,17 +403,12 @@ export async function removeMember(context: AdminRequestContext, membershipId: s
 }
 
 export async function listOrganizationRoles(organizationId: string) {
-  return db
-    .select({
-      id: roles.id,
-      name: roles.name,
-      description: roles.description,
-      isSystem: roles.isSystem,
-      isActive: roles.isActive,
-    })
-    .from(roles)
-    .where(eq(roles.organizationId, organizationId))
-    .orderBy(roles.name);
+  const roleRows = await db.select({ id: roles.id, name: roles.name, description: roles.description, isSystem: roles.isSystem, isActive: roles.isActive })
+    .from(roles).where(eq(roles.organizationId, organizationId)).orderBy(roles.name);
+  if (!roleRows.length) return [];
+  const assignments = await db.select({ roleId: rolePermissions.roleId, permissionId: rolePermissions.permissionId })
+    .from(rolePermissions).where(and(eq(rolePermissions.organizationId, organizationId), inArray(rolePermissions.roleId, roleRows.map((role) => role.id))));
+  return roleRows.map((role) => ({ ...role, permissionIds: assignments.filter((item) => item.roleId === role.id).map((item) => item.permissionId) }));
 }
 
 export async function assignRoleToMember(
@@ -399,6 +440,11 @@ export async function assignRoleToMember(
       throw new OrganizationAdminError("Active role not found in this organization.", 404, "ROLE_NOT_FOUND");
     }
 
+    if (input.branchId) {
+      const [branch] = await tx.select({ id: branches.id }).from(branches).where(and(eq(branches.id, input.branchId), eq(branches.organizationId, context.organizationId), eq(branches.status, "active"))).limit(1);
+      if (!branch) throw new OrganizationAdminError("The selected branch is not active in this organization.", 400, "INVALID_BRANCH");
+    }
+
     const [existing] = await tx
       .select({ roleId: membershipRoles.roleId })
       .from(membershipRoles)
@@ -406,35 +452,39 @@ export async function assignRoleToMember(
         eq(membershipRoles.organizationId, context.organizationId),
         eq(membershipRoles.membershipId, membershipId),
         eq(membershipRoles.roleId, input.roleId),
-        isNull(membershipRoles.branchId)
+        input.branchId ? eq(membershipRoles.branchId, input.branchId) : isNull(membershipRoles.branchId)
       ))
       .limit(1);
 
-    if (existing) {
-      throw new OrganizationAdminError("This role is already assigned to the member.", 409, "ROLE_ALREADY_ASSIGNED");
-    }
+    if (existing) throw new OrganizationAdminError("This role is already assigned to the member for the selected scope.", 409, "ROLE_ALREADY_ASSIGNED");
 
     await tx.insert(membershipRoles).values({
-      organizationId: context.organizationId,
-      membershipId,
-      roleId: input.roleId,
-      branchId: null,
-      assignedBy: context.userId,
+      organizationId: context.organizationId, membershipId, roleId: input.roleId,
+      branchId: input.branchId ?? null, assignedBy: context.userId,
     });
+    if (input.branchId) {
+      await tx.insert(membershipBranches).values({
+        organizationId: context.organizationId, membershipId, branchId: input.branchId,
+      }).onConflictDoNothing();
+      await tx.update(organizationMemberships).set({ accessScope: "assigned_branches", updatedAt: new Date() })
+        .where(and(eq(organizationMemberships.id, membershipId), eq(organizationMemberships.organizationId, context.organizationId)));
+    }
 
     await writeAudit(tx, context, "membership.role_assigned", "organization_membership", membershipId, {
       roleId: role.id,
       roleName: role.name,
+      branchId: input.branchId ?? null,
     });
 
-    return { membershipId, roleId: role.id, roleName: role.name };
+    return { membershipId, roleId: role.id, roleName: role.name, branchId: input.branchId ?? null };
   });
 }
 
 export async function removeRoleFromMember(
   context: AdminRequestContext,
   membershipId: string,
-  roleId: string
+  roleId: string,
+  branchId?: string
 ) {
   return db.transaction(async (tx) => {
     const [assignment] = await tx
@@ -445,7 +495,7 @@ export async function removeRoleFromMember(
         eq(membershipRoles.organizationId, context.organizationId),
         eq(membershipRoles.membershipId, membershipId),
         eq(membershipRoles.roleId, roleId),
-        isNull(membershipRoles.branchId)
+        branchId ? eq(membershipRoles.branchId, branchId) : isNull(membershipRoles.branchId)
       ))
       .limit(1);
 
@@ -453,7 +503,7 @@ export async function removeRoleFromMember(
       throw new OrganizationAdminError("Role assignment not found.", 404, "ROLE_ASSIGNMENT_NOT_FOUND");
     }
 
-    if (assignment.isSystem && assignment.roleName === "Organization Administrator") {
+    if (!branchId && assignment.isSystem && assignment.roleName === "Organization Administrator") {
       const administratorAssignments = await tx
         .select({ membershipId: membershipRoles.membershipId })
         .from(membershipRoles)
@@ -478,14 +528,15 @@ export async function removeRoleFromMember(
       eq(membershipRoles.organizationId, context.organizationId),
       eq(membershipRoles.membershipId, membershipId),
       eq(membershipRoles.roleId, roleId),
-      isNull(membershipRoles.branchId)
+      branchId ? eq(membershipRoles.branchId, branchId) : isNull(membershipRoles.branchId)
     ));
 
     await writeAudit(tx, context, "membership.role_removed", "organization_membership", membershipId, {
       roleId,
       roleName: assignment.roleName,
+      branchId: branchId ?? null,
     });
 
-    return { membershipId, roleId };
+    return { membershipId, roleId, branchId: branchId ?? null };
   });
 }

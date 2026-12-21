@@ -6,6 +6,9 @@ import { requirePermission } from "../../middleware/permission.middleware";
 import {
   assignRoleHandler,
   createBranchHandler,
+  createRoleHandler,
+  listPermissionsHandler,
+  updateRoleHandler,
   deactivateBranchHandler,
   listBranchesHandler,
   listMembersHandler,
@@ -33,5 +36,8 @@ organizationAdminRouter.patch("/members/:membershipId/status", requirePermission
 organizationAdminRouter.delete("/members/:membershipId", requirePermission("members.manage"), removeMemberHandler);
 
 organizationAdminRouter.get("/roles", requirePermission("roles.read"), listRolesHandler);
+organizationAdminRouter.get("/permissions", requirePermission("roles.read"), listPermissionsHandler);
+organizationAdminRouter.post("/roles", requirePermission("roles.manage"), createRoleHandler);
+organizationAdminRouter.patch("/roles/:roleId", requirePermission("roles.manage"), updateRoleHandler);
 organizationAdminRouter.post("/members/:membershipId/roles", requirePermission("roles.manage"), assignRoleHandler);
 organizationAdminRouter.delete("/members/:membershipId/roles/:roleId", requirePermission("roles.manage"), removeRoleHandler);

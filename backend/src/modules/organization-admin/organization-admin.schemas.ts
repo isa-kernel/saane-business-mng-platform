@@ -41,6 +41,19 @@ export const membershipStatusSchema = z.object({
 
 export const assignRoleSchema = z.object({
   roleId: z.string().uuid(),
+  branchId: z.string().uuid().optional(),
 });
 
 export const uuidParamSchema = z.string().uuid();
+
+
+export const createRoleSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  description: optionalText(1000),
+  permissionIds: z.array(z.string().uuid()).min(1).max(300).refine((ids) => new Set(ids).size === ids.length, "Permission IDs must be unique."),
+});
+export const updateRoleSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  description: optionalText(1000),
+  permissionIds: z.array(z.string().uuid()).min(1).max(300).refine((ids) => new Set(ids).size === ids.length, "Permission IDs must be unique.").optional(),
+}).refine((value) => Object.keys(value).length > 0, { message: "Provide at least one role field to update." });

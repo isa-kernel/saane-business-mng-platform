@@ -3,6 +3,8 @@ import type { Request, Response } from "express";
 import {
   assignRoleSchema,
   createBranchSchema,
+  createRoleSchema,
+  updateRoleSchema,
   membershipStatusSchema,
   updateBranchSchema,
   updateOrganizationSchema,
@@ -11,6 +13,9 @@ import {
 import {
   assignRoleToMember,
   createBranch,
+  createOrganizationRole,
+  listOrganizationPermissions,
+  updateOrganizationRole,
   deactivateBranch,
   listBranches,
   listMembers,
@@ -188,7 +193,36 @@ export async function removeRoleHandler(req: Request, res: Response): Promise<vo
   const roleId = getUuidParam(req, res, "roleId");
   if (!roleId) return;
   try {
-    const result = await removeRoleFromMember(context, membershipId, roleId);
+    const rawBranchId = typeof req.query.branchId === "string" ? req.query.branchId : undefined;
+    const branchId = rawBranchId ? uuidParamSchema.safeParse(rawBranchId) : null;
+    if (rawBranchId && !branchId?.success) {
+      res.status(400).json({ success: false, error: { code: "INVALID_ID", message: "A valid branchId is required." } });
+      return;
+    }
+    const result = await removeRoleFromMember(context, membershipId, roleId, branchId?.success ? branchId.data : undefined);
     res.status(200).json({ success: true, data: result });
   } catch (error) { sendError(res, error); }
+}
+
+
+export async function listPermissionsHandler(_req: Request, res: Response): Promise<void> {
+  try { const permissions = await listOrganizationPermissions(); res.status(200).json({ success: true, data: { permissions } }); }
+  catch (error) { sendError(res, error); }
+}
+export async function createRoleHandler(req: Request, res: Response): Promise<void> {
+  const context = getContext(req);
+  if (!context) { res.status(401).json({ success: false, error: { code: "AUTHENTICATION_REQUIRED", message: "Authentication is required." } }); return; }
+  const parsed = createRoleSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Provide a role name and at least one valid permission.", details: parsed.error.issues } }); return; }
+  try { const role = await createOrganizationRole(context, parsed.data); res.status(201).json({ success: true, data: { role } }); }
+  catch (error) { sendError(res, error); }
+}
+export async function updateRoleHandler(req: Request, res: Response): Promise<void> {
+  const context = getContext(req);
+  if (!context) { res.status(401).json({ success: false, error: { code: "AUTHENTICATION_REQUIRED", message: "Authentication is required." } }); return; }
+  const roleId = getUuidParam(req, res, "roleId"); if (!roleId) return;
+  const parsed = updateRoleSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ success: false, error: { code: "VALIDATION_ERROR", message: "Provide valid role details.", details: parsed.error.issues } }); return; }
+  try { const role = await updateOrganizationRole(context, roleId, parsed.data); res.status(200).json({ success: true, data: { role } }); }
+  catch (error) { sendError(res, error); }
 }
