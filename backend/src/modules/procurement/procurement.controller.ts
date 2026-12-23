@@ -24,7 +24,14 @@ function id(req: Request, res: Response, key: string) {
 }
 
 function action(req: Request, res: Response, allowed: string[], label: string): string | null {
-  const value = req.params.action;
+  // Procurement action routes are registered as explicit endpoints, for example:
+  // POST /branches/:branchId/requisitions/:requisitionId/submit
+  // They do not define an :action route parameter. Read the final path segment
+  // when Express has therefore not populated req.params.action.
+  const routeParam = req.params.action;
+  const pathSegments = req.path.split("/").filter(Boolean);
+  const pathAction = pathSegments[pathSegments.length - 1];
+  const value = routeParam ?? pathAction;
   const valueString = Array.isArray(value) ? value[0] : value;
 
   if (typeof valueString !== "string" || !allowed.includes(valueString)) {
